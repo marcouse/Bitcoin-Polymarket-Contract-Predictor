@@ -125,3 +125,30 @@ class JournalStore:
                 update(self.predictions).where(self.predictions.c.id == int(row_id))
                 .values(official_outcome=outcome)
             )
+
+
+def closing_window_stats(rows: list[dict[str, Any]], start_ts: int, end_ts: int) -> dict[str, Any]:
+    """Return unique observed one-second candles and explicit missing seconds.
+
+    Missing seconds are never interpolated or silently treated as observations.
+    Duplicate timestamps are collapsed to one candle.
+    """
+    expected = set(range(int(start_ts), int(end_ts)))
+    unique = {}
+    for row in rows:
+        try:
+            ts = int(row["timestamp"])
+            price = float(row["close"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if ts in expected:
+            unique[ts] = {"timestamp": ts, "close": price}
+    ordered = [unique[ts] for ts in sorted(unique)]
+    missing = sorted(expected.difference(unique))
+    return {
+        "rows": ordered,
+        "received": len(ordered),
+        "expected": len(expected),
+        "missing_seconds": missing,
+        "coverage_pct": (len(ordered) / len(expected) * 100) if expected else 0.0,
+    }
