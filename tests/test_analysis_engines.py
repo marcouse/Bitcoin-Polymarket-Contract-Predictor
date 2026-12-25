@@ -2,7 +2,10 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from analysis_engines import (\n    analyze_engines, analyze_multi_timeframe, combine_timeframe_results,\n    resample_ohlcv_5m,\n)
+from analysis_engines import (
+    analyze_engines, analyze_multi_timeframe, combine_timeframe_results,
+    resample_ohlcv_5m,
+)
 
 
 def sample_frame(n=100, trend=1):
