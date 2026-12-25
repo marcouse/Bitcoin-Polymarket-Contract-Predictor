@@ -38,13 +38,32 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
     now = pd.Timestamp.now(tz="UTC").floor("min")
     start = now - pd.Timedelta(days=days)
     rows: list[list[float]] = []
-    cursor = start
+    output_path = Path(output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Reuse a restored GitHub Actions cache and fetch only candles after its
+    # latest complete minute. Keep the requested window, not older cache rows.
+    if output_path.exists():
+        cached = pd.read_csv(output_path)
+        required = {"timestamp", "open", "high", "low", "close", "volume"}
+        if required.issubset(cached.columns) and not cached.empty:
+            cached["timestamp"] = pd.to_numeric(cached["timestamp"], errors="coerce")
+            cached = cached.dropna(subset=["timestamp"])
+            cutoff_ms = int(start.timestamp() * 1000)
+            cached = cached[cached["timestamp"] >= cutoff_ms]
+            rows.extend(cached[["timestamp", "open", "high", "low", "close", "volume"]].values.tolist())
+            if rows:
+                cursor = pd.Timestamp(int(max(r[0] for r in rows)), unit="ms", tz="UTC") + pd.Timedelta(minutes=1)
+                print(f"Loaded {len(rows):,} cached candles; resuming from {cursor.isoformat()}.", flush=True)
+            else:
+                cursor = start
+        else:
+            cursor = start
+    else:
+        cursor = start
     page = pd.Timedelta(minutes=300)
     total_pages = int(np.ceil((now - start) / page))
     page_number = 0
     started = time.monotonic()
-    output_path = Path(output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     print(
         f"Coinbase fetch starting: {days} days, approximately {total_pages} pages "
         f"of up to 300 candles each.",
