@@ -224,33 +224,31 @@ def fmt_time(v):
         return str(v)
 
 
-# SQLite journal survives Streamlit reruns. Streamlit Community Cloud's local
-# filesystem may be reset on redeploy/rebuild, so CSV export is provided below.
-import sqlite3, json
+# Journal storage: configure DATABASE_URL in Streamlit Secrets for durable
+# PostgreSQL storage. Without it, local SQLite is used and clearly labeled.
+import json
+from journal_store import JournalStore, closing_window_stats
+
+def configured_database_url():
+    try:
+        return st.secrets.get("DATABASE_URL") or os.getenv("DATABASE_URL")
+    except Exception:
+        return os.getenv("DATABASE_URL")
+
 DB_PATH = os.path.join(os.path.dirname(__file__), "prediction_journal.sqlite")
-def journal_conn():
-    con=sqlite3.connect(DB_PATH,timeout=10)
-    con.execute("CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_utc TEXT NOT NULL, market TEXT, slug TEXT, horizon TEXT, window_start TEXT, window_end TEXT, price_to_beat REAL, reference_latest REAL, closing_average REAL, reference_side TEXT, reference_status TEXT, technical_score REAL, technical_side TEXT, seconds_left REAL, official_outcome TEXT, notes TEXT)")
-    columns = {row[1] for row in con.execute("PRAGMA table_info(predictions)").fetchall()}
-    if "engine_scores" not in columns:
-        con.execute("ALTER TABLE predictions ADD COLUMN engine_scores TEXT")
-    con.commit()
-    return con
+journal_store = JournalStore(database_url=configured_database_url(), sqlite_path=DB_PATH)
 
 def journal_rows():
-    con=journal_conn()
-    rows=con.execute("SELECT id,created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,official_outcome,engine_scores FROM predictions ORDER BY id DESC").fetchall()
-    con.close()
-    cols=["id","created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","official_outcome","engine_scores"]
-    return pd.DataFrame(rows,columns=cols)
+    return journal_store.rows()
 
 def save_prediction(record):
-    con=journal_conn()
-    con.execute("INSERT INTO predictions (created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,notes,engine_scores) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tuple(record.get(k) for k in ["created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","notes","engine_scores"]))
-    con.commit(); con.close()
+    return journal_store.save(record)
 
-def save_official_outcome(row_id,outcome):
-    con=journal_conn(); con.execute("UPDATE predictions SET official_outcome=? WHERE id=?",(outcome,int(row_id))); con.commit(); con.close()
+def save_automatic_prediction(record):
+    return journal_store.save_automatic(record)
+
+def save_official_outcome(row_id, outcome):
+    return journal_store.save_official_outcome(row_id, outcome)
 
 def wilson_lower_bound(successes, total, z=1.96):
     """95% Wilson lower confidence bound for a binomial hit rate."""
@@ -457,15 +455,17 @@ try:
                 c1.metric("Live price vs. opening reference", f"{delta:+,.2f}", f"{pct:+.4f}%")
                 c2.metric("Time remaining", f"{max(0, seconds_left):.0f}s")
 
+                coverage = {"rows": [], "received": 0, "expected": 60, "missing_seconds": list(range(60)), "coverage_pct": 0.0}
                 if seconds_left is not None and 0 <= seconds_left <= 60:
                     reference_status = "closing_window_provisional"
                     # Closing window is the 60 seconds immediately before the contract end.
                     close_start = int(end_ts - 60)
-                    closing_rows = [x for x in rows if close_start <= x["timestamp"] < end_ts]
-                    closing_rows = closing_rows[-60:]
-                    st.metric("Closing-window observations received", f"{len(closing_rows)} / 60")
-                    if len(closing_rows) >= 55:
-                        closing_avg = sum(x["close"] for x in closing_rows) / len(closing_rows)
+                    coverage = closing_window_stats(rows, close_start, int(end_ts))
+                    closing_rows = coverage["rows"]
+                    st.metric("Unique closing-window seconds received", f"{coverage['received']} / {coverage['expected']}")
+                    st.caption(f"Observed coverage: {coverage['coverage_pct']:.1f}% · Missing seconds: {len(coverage['missing_seconds'])}. Missing seconds are not interpolated.")
+                    if coverage["received"] >= 55:
+                        closing_avg = sum(x["close"] for x in closing_rows) / coverage["received"]
                         close_delta = closing_avg - opening
                         st.metric("Developing closing-window average", f"${closing_avg:,.2f}", f"{close_delta:+,.2f} vs. opening reference")
                         st.warning("PROVISIONAL ONLY: this window is still forming. Empty-second candle handling and the exact official observation methodology may differ. Do not treat this as an official result.")
@@ -539,8 +539,11 @@ try:
                         "engine_scores": json.dumps({"1m": fast_analysis["scores"], "5m": slow_analysis["scores"], "combined": {"ensemble_score": engine_analysis["ensemble_score"], "decision": engine_analysis["decision"]}}) if "engine_analysis" in globals() else None,
                         "technical_side": engine_analysis.get("decision", "UNAVAILABLE") if "engine_analysis" in globals() else "UNAVAILABLE",
                         "seconds_left": seconds_left,
-                        "notes": "Reference feed is a 1-second proxy series, not verified official BRTI tick observations."
+                        "notes": f"1-second proxy series, not official BRTI ticks. Closing-window coverage: {coverage['received']}/{coverage['expected']} unique seconds ({coverage['coverage_pct']:.1f}%). Missing seconds were not interpolated."
                     }
+                    if reference_status == "provisional_proxy_average" and closing_avg is not None:
+                        journal_action = save_automatic_prediction(active_journal_record)
+                        st.success("Assessment automatically journaled." if journal_action == "created" else "Automatic journal entry refreshed.")
                 # A directional output is gated by both a valid developing close-window
                 # proxy and prior out-of-sample settled-contract evidence for this horizon.
                 st.subheader("Evidence-gated prediction")
@@ -577,16 +580,15 @@ except Exception as e:
 st.divider()
 st.header("Prediction journal")
 st.markdown("<div class=\"section-note\">Record contract-aligned provisional closing-window indications, then evaluate unique settled contracts by horizon.</div>", unsafe_allow_html=True)
-st.caption("Journal records are saved in a local SQLite database across app reruns. Streamlit Cloud may reset local files during redeploys; export CSV backups regularly. The confidence gate uses a 95% Wilson lower bound on historical hit rate, requires at least 30 distinct settled contracts per horizon, and is not a per-trade probability.")
+st.caption(f"Journal storage backend: {journal_store.backend}. Export CSV backups regularly. The confidence gate uses a 95% Wilson lower bound on historical hit rate, requires at least 30 distinct settled contracts per horizon, and is not a per-trade probability.")
+if not journal_store.persistent:
+    st.warning("Persistent database not configured. This session is using local SQLite, which Streamlit Cloud may reset during a rebuild or redeploy. Add a PostgreSQL DATABASE_URL in Streamlit app Secrets to make journal storage durable.")
 if active_journal_record is None:
-    st.warning("Recording unavailable: select an active BRTI BTC contract with a fresh reference feed and a valid opening reference first.")
+    st.info("Automatic recording waits for a fresh BRTI reference feed and at least 55 unique observations in the contract's final 60-second proxy window.")
 else:
     st.write(f"Current reference indication: **{active_journal_record['reference_side']}** · {active_journal_record['reference_status']}")
     st.write(f"Technical context: **{active_journal_record['technical_side']}** ({active_journal_record['technical_score']:+.1f}/100)" if active_journal_record['technical_score'] is not None else "Technical context unavailable.")
-    st.caption("The reference indication and exchange technical context are stored as separate fields. A pre-close live-price indication is not the final settlement comparison.")
-    if st.button("Record current assessment", type="primary"):
-        save_prediction(active_journal_record)
-        st.success("Assessment saved to the local journal.")
+    st.caption("Eligible closing-window assessments are saved automatically once per contract. Later refreshes update that contract's existing journal row rather than creating duplicates. Official outcomes remain manually verified.")
 
 jdf=journal_rows()
 if not jdf.empty:
