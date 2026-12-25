@@ -48,7 +48,8 @@ class AdaptiveLearningTests(unittest.TestCase):
         frame["boundary_utc"] = pd.date_range("2026-01-01", periods=n, freq="5min").astype(str)
         report, scored = run_walk_forward_learning(frame, min_train=100, retrain_every=10)
         self.assertEqual(report["evaluated_rows"], 30)
-        self.assertTrue((scored["model_training_rows"] < scored["row_index"]).all())
+        self.assertTrue((scored["model_training_rows"] == scored["row_index"]).all())
+        self.assertTrue((scored["max_training_label_index"] < scored["row_index"]).all())
         self.assertTrue(scored["probability_up"].between(0, 1).all())
 
     def test_walk_forward_rejects_nonfinite_features(self):
