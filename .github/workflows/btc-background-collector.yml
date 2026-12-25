@@ -30,6 +30,11 @@ jobs:
           COLLECTOR_POLL_SECONDS: "5"
         run: python background_collector.py
 
+      - name: Install journal database dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
       - name: Import eligible proxy summaries into PostgreSQL journal
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
