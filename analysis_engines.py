@@ -215,7 +215,12 @@ def resample_ohlcv_5m(df_1m: pd.DataFrame, now=None) -> pd.DataFrame:
     bars = bars[(bars["minute_count"] == 5) &
                 ((bars.index + pd.Timedelta(minutes=5)) <= current_time)].copy()
     if bars.empty:
-        raise ValueError("No complete, closed 5-minute candles are available.")
+        max_count = int(bars["minute_count"].max()) if len(bars) else 0
+        last_bucket = str(bars.index.max()) if len(bars) else "none"
+        raise ValueError(
+            f"No complete, closed 5-minute candles are available "
+            f"(max minute count={max_count}, last bucket={last_bucket}, now={current_time})."
+        )
     bars["timestamp"] = (bars.index.astype("int64") // 10**6).astype("int64")
     return bars.reset_index(drop=True)[
         ["timestamp", "open", "high", "low", "close", "volume"]
