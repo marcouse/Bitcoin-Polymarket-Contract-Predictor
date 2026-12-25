@@ -219,19 +219,22 @@ DB_PATH = os.path.join(os.path.dirname(__file__), "prediction_journal.sqlite")
 def journal_conn():
     con=sqlite3.connect(DB_PATH,timeout=10)
     con.execute("CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_utc TEXT NOT NULL, market TEXT, slug TEXT, horizon TEXT, window_start TEXT, window_end TEXT, price_to_beat REAL, reference_latest REAL, closing_average REAL, reference_side TEXT, reference_status TEXT, technical_score REAL, technical_side TEXT, seconds_left REAL, official_outcome TEXT, notes TEXT)")
+    columns = {row[1] for row in con.execute("PRAGMA table_info(predictions)").fetchall()}
+    if "engine_scores" not in columns:
+        con.execute("ALTER TABLE predictions ADD COLUMN engine_scores TEXT")
     con.commit()
     return con
 
 def journal_rows():
     con=journal_conn()
-    rows=con.execute("SELECT id,created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,official_outcome FROM predictions ORDER BY id DESC").fetchall()
+    rows=con.execute("SELECT id,created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,official_outcome,engine_scores FROM predictions ORDER BY id DESC").fetchall()
     con.close()
-    cols=["id","created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","official_outcome"]
+    cols=["id","created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","official_outcome","engine_scores"]
     return pd.DataFrame(rows,columns=cols)
 
 def save_prediction(record):
     con=journal_conn()
-    con.execute("INSERT INTO predictions (created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tuple(record.get(k) for k in ["created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","notes"]))
+    con.execute("INSERT INTO predictions (created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,notes,engine_scores) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tuple(record.get(k) for k in ["created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","notes","engine_scores"]))
     con.commit(); con.close()
 
 def save_official_outcome(row_id,outcome):
@@ -499,6 +502,7 @@ try:
                         "closing_average": closing_avg, "reference_side": reference_side,
                         "reference_status": reference_status,
                         "technical_score": s.get("settle") if "s" in globals() else None,
+                        "engine_scores": json.dumps(engine_analysis["scores"]) if "engine_analysis" in globals() else None,
                         "technical_side": ("UP" if s.get("settle",0)>=18 else "DOWN" if s.get("settle",0)<=-18 else "NEUTRAL") if "s" in globals() else "UNAVAILABLE",
                         "seconds_left": seconds_left,
                         "notes": "Reference feed is a 1-second proxy series, not verified official BRTI tick observations."
@@ -570,6 +574,30 @@ if not jdf.empty:
         hits=(reviewed.reference_side==reviewed.official_outcome).sum()
         st.metric("Reference-indication historical hit rate",f"{hits/len(reviewed)*100:.1f}%",f"{len(reviewed)} reviewed")
         st.caption("Descriptive historical hit rate only. Repeated snapshots are collapsed to one latest record per contract; results can still be affected by selection bias and small samples.")
+        # Per-engine outcomes are calculated only from manually verified outcomes.
+        engine_results = {}
+        for _, saved in reviewed.iterrows():
+            try:
+                recorded = json.loads(saved.get("engine_scores") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                recorded = {}
+            for engine_name, raw_score in recorded.items():
+                if saved["official_outcome"] not in ("UP", "DOWN"):
+                    continue
+                predicted_side = "UP" if float(raw_score) >= 18 else "DOWN" if float(raw_score) <= -18 else None
+                if predicted_side is None:
+                    continue
+                stats = engine_results.setdefault(engine_name, {"correct": 0, "total": 0})
+                stats["total"] += 1
+                stats["correct"] += int(predicted_side == saved["official_outcome"])
+        if engine_results:
+            engine_perf = [{"Engine": name, "Correct": v["correct"], "Evaluated": v["total"],
+                            "Hit rate": f"{v['correct']/v['total']:.1%}"}
+                           for name, v in sorted(engine_results.items())]
+            st.subheader("Individual engine historical performance")
+            st.dataframe(pd.DataFrame(engine_perf), use_container_width=True, hide_index=True)
+            st.caption("Only saved engine scores with manually verified UP/DOWN outcomes are counted. Neutral engine scores are excluded; these are descriptive results, not calibrated probabilities.")
+
 else:
     st.info("No assessments recorded yet. Records become available when the selected contract and reference feed pass validation.")
 
