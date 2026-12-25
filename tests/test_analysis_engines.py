@@ -85,8 +85,8 @@ class AnalysisEngineTests(unittest.TestCase):
 
     def timestamped_frame(self, n=300):
         frame = sample_frame(n)
-        times = pd.date_range("2026-12-25T00:00:00Z", periods=n, freq="min")
-        frame["timestamp"] = times.astype("int64") // 10**6
+        start_ms = int(pd.Timestamp("2026-12-25T00:00:00Z").timestamp() * 1000)
+        frame["timestamp"] = start_ms + np.arange(n, dtype="int64") * 60_000
         return frame
 
     def test_resample_uses_only_complete_closed_five_minute_bars(self):
