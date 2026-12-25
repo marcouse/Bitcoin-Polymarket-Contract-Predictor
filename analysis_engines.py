@@ -198,8 +198,8 @@ def resample_ohlcv_5m(df_1m: pd.DataFrame, now=None) -> pd.DataFrame:
     data = data.dropna(subset=["time"]).sort_values("time").drop_duplicates("time", keep="last")
     if data.empty:
         raise ValueError("No valid 1-minute timestamps are available.")
-    data = data.set_index("time")
-    bars = data.resample("5min", label="left", closed="left").agg(
+    data["bucket_start"] = data["time"].dt.floor("5min")
+    bars = data.groupby("bucket_start", sort=True).agg(
         open=("open", "first"),
         high=("high", "max"),
         low=("low", "min"),
