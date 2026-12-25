@@ -20,7 +20,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
       - name: Verify runtime dependency imports
-        run: python -c "import ccxt, numpy, pandas, plotly, requests, streamlit, streamlit_autorefresh"
+        run: python -c "import ccxt, numpy, pandas, plotly, requests, streamlit, streamlit_autorefresh, sqlalchemy, psycopg"
       - name: Check dependency consistency
         run: python -m pip check
       - name: Compile application and analysis modules
