@@ -111,7 +111,8 @@ class AdaptiveLogisticModel:
         if x.ndim == 1:
             x = x.reshape(1, -1)
         z = np.clip((x - self.mean_) / self.scale_, -10, 10)
-        return self._sigmoid(z @ self.weights_ + self.bias_)
+        p = self._sigmoid(z @ self.weights_ + self.bias_)
+        return np.column_stack([1.0 - p, p])
 
 
 def run_walk_forward_learning(
@@ -137,13 +138,14 @@ def run_walk_forward_learning(
         if model is None or i - last_fit >= retrain_every:
             model = AdaptiveLogisticModel().fit(x[:i], y[:i])
             last_fit = i
-        p_up = float(model.predict_proba(x[i])[0])
+        p_up = float(model.predict_proba(x[i])[0, 1])
         decision = "UP" if p_up >= threshold else "DOWN" if p_up <= 1 - threshold else "NO TRADE"
         output.append({
             "row_index": i, "boundary_utc": data.iloc[i]["boundary_utc"],
             "outcome": "UP" if y[i] == 1 else "DOWN",
             "probability_up": p_up, "probability_down": 1 - p_up,
             "decision": decision, "model_training_rows": i,
+            "max_training_label_index": i - 1,
         })
     scored = pd.DataFrame(output)
     if scored.empty:
