@@ -180,3 +180,96 @@ def analyze_engines(df: pd.DataFrame) -> dict:
         "rsi": round(float(rsi.iloc[-1]), 2), "roc5_pct": round(float(roc5), 4),
         "is_probability": False,
     }
+
+
+
+def resample_ohlcv_5m(df_1m: pd.DataFrame, now=None) -> pd.DataFrame:
+    """Build complete, closed 5-minute candles from timestamped 1-minute OHLCV.
+
+    Each bucket requires five distinct minute slots and must have closed by
+    now. Epoch-millisecond grouping avoids timezone/resample-version ambiguity.
+    """
+    required = {"timestamp", "open", "high", "low", "close", "volume"}
+    missing = required.difference(df_1m.columns)
+    if missing:
+        raise ValueError(f"Missing timestamped OHLCV columns: {', '.join(sorted(missing))}")
+    data = df_1m[list(required)].copy()
+    data["timestamp"] = pd.to_numeric(data["timestamp"], errors="coerce")
+    data = data.dropna(subset=["timestamp"]).sort_values("timestamp")
+    if data.empty:
+        raise ValueError("No valid 1-minute timestamps are available.")
+    data["minute_id"] = np.floor(data["timestamp"] / 60_000).astype("int64")
+    data = data.drop_duplicates("minute_id", keep="last")
+    data["bucket_id"] = data["minute_id"] // 5
+    bars = data.groupby("bucket_id", sort=True).agg(
+        open=("open", "first"),
+        high=("high", "max"),
+        low=("low", "min"),
+        close=("close", "last"),
+        volume=("volume", "sum"),
+        minute_count=("minute_id", "nunique"),
+    )
+    current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if current_time.tzinfo is None:
+        current_time = current_time.tz_localize("UTC")
+    else:
+        current_time = current_time.tz_convert("UTC")
+    now_ms = int(current_time.timestamp() * 1000)
+    bucket_end_ms = (bars.index.to_numpy(dtype="int64") + 1) * 300_000
+    bars = bars[(bars["minute_count"] == 5) & (bucket_end_ms <= now_ms)].copy()
+    if bars.empty:
+        max_count = int(data.groupby("bucket_id")["minute_id"].nunique().max())
+        last_bucket = int(data["bucket_id"].max())
+        raise ValueError(
+            f"No complete, closed 5-minute candles are available "
+            f"(max minute count={max_count}, last bucket={last_bucket}, now={current_time})."
+        )
+    bars["timestamp"] = (bars.index.to_numpy(dtype="int64") * 300_000).astype("int64")
+    return bars.reset_index(drop=True)[
+        ["timestamp", "open", "high", "low", "close", "volume"]
+    ]
+
+def combine_timeframe_results(fast: dict, slow: dict) -> dict:
+    """Combine 1-minute and 5-minute engine outputs conservatively.
+
+    Scores are weighted 40% fast / 60% slow. A directional decision requires
+    both individual timeframe ensembles to independently agree on UP or DOWN.
+    """
+    fast_decision = fast["decision"]
+    slow_decision = slow["decision"]
+    fast_side = fast_decision if fast_decision in {"UP", "DOWN"} else None
+    slow_side = slow_decision if slow_decision in {"UP", "DOWN"} else None
+    aligned = fast_side is not None and fast_side == slow_side
+    opposing = fast_side is not None and slow_side is not None and fast_side != slow_side
+    score = 0.40 * float(fast["ensemble_score"]) + 0.60 * float(slow["ensemble_score"])
+    if aligned:
+        strength = min(float(fast["signal_strength"]), float(slow["signal_strength"]))
+        decision = fast_side if strength >= 22 and abs(score) >= 18 else "NO TRADE"
+        alignment = "ALIGNED" if decision in {"UP", "DOWN"} else "ALIGNED · WEAK"
+    else:
+        strength = min(float(fast["signal_strength"]), float(slow["signal_strength"]))
+        strength *= 0.50 if opposing else 0.65
+        decision = "NO TRADE"
+        alignment = "CONFLICT" if opposing else "NOT CONFIRMED"
+    disagreement = bool(fast.get("disagreement") or slow.get("disagreement") or opposing)
+    return {
+        "decision": decision,
+        "ensemble_score": round(score, 1),
+        "signal_strength": round(strength, 1),
+        "alignment": alignment,
+        "disagreement": disagreement,
+        "fast_decision": fast_decision,
+        "slow_decision": slow_decision,
+        "fast_score": round(float(fast["ensemble_score"]), 1),
+        "slow_score": round(float(slow["ensemble_score"]), 1),
+        "is_probability": False,
+    }
+
+
+def analyze_multi_timeframe(df_1m: pd.DataFrame, now=None) -> dict:
+    """Analyze 1-minute candles and closed 5-minute candles as separate layers."""
+    fast = analyze_engines(df_1m)
+    df_5m = resample_ohlcv_5m(df_1m, now=now)
+    slow = analyze_engines(df_5m)
+    combined = combine_timeframe_results(fast, slow)
+    return {"1m": fast, "5m": slow, "combined": combined, "candles_5m": len(df_5m)}

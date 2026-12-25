@@ -2,7 +2,10 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from analysis_engines import analyze_engines
+from analysis_engines import (
+    analyze_engines, analyze_multi_timeframe, combine_timeframe_results,
+    resample_ohlcv_5m,
+)
 
 
 def sample_frame(n=100, trend=1):
@@ -78,6 +81,57 @@ class AnalysisEngineTests(unittest.TestCase):
         frame.loc[frame.index[-1], "close"] = np.inf
         with self.assertRaises(ValueError):
             analyze_engines(frame)
+
+
+    def timestamped_frame(self, n=300):
+        frame = sample_frame(n)
+        start_ms = int(pd.Timestamp("2026-12-25T00:00:00Z").timestamp() * 1000)
+        frame["timestamp"] = start_ms + np.arange(n, dtype="int64") * 60_000
+        return frame
+
+    def test_resample_uses_only_complete_closed_five_minute_bars(self):
+        frame = self.timestamped_frame(11)
+        bars = resample_ohlcv_5m(
+            frame, now=pd.Timestamp("2026-12-25T00:10:00Z")
+        )
+        self.assertEqual(len(bars), 2)
+        self.assertEqual(bars.iloc[0]["volume"], frame.iloc[:5]["volume"].sum())
+        self.assertEqual(bars.iloc[1]["volume"], frame.iloc[5:10]["volume"].sum())
+
+    def test_multitimeframe_returns_fast_slow_and_combined_layers(self):
+        frame = self.timestamped_frame(300)
+        result = analyze_multi_timeframe(
+            frame, now=pd.Timestamp("2026-12-25T05:00:00Z")
+        )
+        self.assertEqual(set(result), {"1m", "5m", "combined", "candles_5m"})
+        self.assertGreaterEqual(result["candles_5m"], 55)
+        self.assertFalse(result["combined"]["is_probability"])
+        self.assertIn(result["combined"]["decision"], {"UP", "DOWN", "NO TRADE"})
+
+    def test_multitimeframe_rejects_insufficient_closed_five_minute_history(self):
+        frame = self.timestamped_frame(270)
+        with self.assertRaises(ValueError):
+            analyze_multi_timeframe(
+                frame, now=pd.Timestamp("2026-12-25T04:30:00Z")
+            )
+
+    def test_combined_decision_requires_both_timeframes_to_agree(self):
+        fast = {"decision": "UP", "ensemble_score": 65, "signal_strength": 70, "disagreement": False}
+        slow = {"decision": "DOWN", "ensemble_score": -55, "signal_strength": 60, "disagreement": False}
+        result = combine_timeframe_results(fast, slow)
+        self.assertEqual(result["decision"], "NO TRADE")
+        self.assertEqual(result["alignment"], "CONFLICT")
+
+    def test_combined_direction_requires_adequate_strength_in_both_timeframes(self):
+        fast = {"decision": "UP", "ensemble_score": 60, "signal_strength": 45, "disagreement": False}
+        slow = {"decision": "UP", "ensemble_score": 50, "signal_strength": 35, "disagreement": False}
+        result = combine_timeframe_results(fast, slow)
+        self.assertEqual(result["decision"], "UP")
+        self.assertEqual(result["alignment"], "ALIGNED")
+        fast["signal_strength"] = 10
+        result = combine_timeframe_results(fast, slow)
+        self.assertEqual(result["decision"], "NO TRADE")
+        self.assertEqual(result["alignment"], "ALIGNED · WEAK")
 
 
 if __name__ == "__main__":

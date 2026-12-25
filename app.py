@@ -4,7 +4,7 @@ import ccxt, requests, pandas as pd, numpy as np
 import plotly.graph_objects as go
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime, timezone
-from analysis_engines import analyze_engines
+from analysis_engines import analyze_multi_timeframe, resample_ohlcv_5m
 
 st.set_page_config(page_title="BTC Prediction Lab", page_icon="₿", layout="wide", initial_sidebar_state="collapsed")
 
@@ -170,9 +170,13 @@ def load_crypto():
     for eid,sym in [("coinbase","BTC/USD"),("kraken","BTC/USD"),("binance","BTC/USDT")]:
         try:
             ex=getattr(ccxt,eid)({"enableRateLimit":True,"timeout":12000})
-            candles=ex.fetch_ohlcv(sym,timeframe="1m",limit=180)
+            candles=ex.fetch_ohlcv(sym,timeframe="1m",limit=300)
             df=pd.DataFrame(candles,columns=["timestamp","open","high","low","close","volume"])
-            if len(df)<55: raise RuntimeError("Insufficient candle history")
+            if len(df)<280: raise RuntimeError("Insufficient 1-minute history for a confirmed 5-minute layer")
+            if len(resample_ohlcv_5m(df)) < 55: raise RuntimeError("Insufficient complete 5-minute candles")
+            latest_age = datetime.now(timezone.utc).timestamp() - float(df["timestamp"].iloc[-1]) / 1000
+            if latest_age < -30 or latest_age > 180:
+                raise RuntimeError(f"Latest exchange candle is stale or future-dated ({latest_age:.0f}s age)")
             return df,eid,sym
         except Exception as e: errors.append(f"{eid}: {str(e)[:120]}")
     raise RuntimeError("All exchange sources failed: "+" | ".join(errors))
@@ -211,8 +215,13 @@ def amount(v):
 
 def fmt_time(v):
     if not v: return "Not supplied"
-    try: return datetime.fromisoformat(v.replace("Z","+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-    except Exception: return str(v)
+    try:
+        parsed = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            return parsed.strftime("%Y-%m-%d %H:%M:%S") + " · timezone unspecified"
+        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    except Exception:
+        return str(v)
 
 
 # SQLite journal survives Streamlit reruns. Streamlit Community Cloud's local
@@ -278,22 +287,44 @@ def calibration_for_horizon(jdf, horizon):
 
 try:
     df,ex,sym=load_crypto(); s=score(df)
-    engine_analysis = analyze_engines(df)
-    st.subheader("Multi-engine market analysis")
-    st.caption("Eight exchange-OHLCV analysis engines. Scores describe signal direction/strength, not win probability or official settlement.")
+    timeframe_analysis = analyze_multi_timeframe(df)
+    fast_analysis = timeframe_analysis["1m"]
+    slow_analysis = timeframe_analysis["5m"]
+    engine_analysis = timeframe_analysis["combined"]
+    st.subheader("Multi-timeframe market analysis")
+    st.caption("The 1-minute layer uses the latest exchange candles and can change while the current minute is forming. The 5-minute layer uses only completed bars built from five 1-minute candles. Both are exchange proxies, not BRTI settlement data.")
     e1, e2, e3 = st.columns(3)
-    e1.metric("Ensemble signal", engine_analysis["decision"], f"{engine_analysis['ensemble_score']:+.1f}/100")
-    e2.metric("Signal strength", f"{engine_analysis['signal_strength']:.1f}/100", "Heuristic · not probability")
-    e3.metric("Market regime", engine_analysis["volatility_regime"], f"ATR {engine_analysis['atr_pct']:.3f}%")
+    e1.metric("Combined decision", engine_analysis["decision"], f"Direction score {engine_analysis['ensemble_score']:+.1f}/100")
+    e2.metric("Cross-timeframe strength", f"{engine_analysis['signal_strength']:.1f}/100", "Conservative heuristic · not probability")
+    e3.metric("Timeframe alignment", engine_analysis["alignment"], f"1m {engine_analysis['fast_decision']} · 5m {engine_analysis['slow_decision']}")
+    st.caption("The signed direction score weights 1-minute analysis at 40% and 5-minute analysis at 60%. Cross-timeframe strength starts from the weaker layer and is reduced when the layers do not confirm. Neither is a probability.")
+    if engine_analysis["alignment"] == "CONFLICT":
+        st.warning("The 1-minute and 5-minute layers point in opposite directions. Combined decision is NO TRADE.")
+    elif engine_analysis["decision"] == "NO TRADE":
+        st.warning("No confirmed directional signal. Both timeframe layers must independently agree before the combined system can show UP or DOWN.")
     if engine_analysis["disagreement"]:
-        st.warning("Engine disagreement detected. Signal strength is reduced; consider standing aside.")
-    st.dataframe(pd.DataFrame(engine_analysis["engines"]), use_container_width=True, hide_index=True)
-    st.caption("Liquidity sweep is inferred from candle wicks only, not order-book liquidity. Volatility classifies the regime and does not vote on direction.")
-    st.success(f"Crypto data connected: {ex.upper()} • {sym}")
-    st.caption("Updated "+datetime.now(timezone.utc).strftime("%H:%M:%S UTC"))
+        st.caption("At least one layer also contains disagreement among its individual engines.")
+    with st.expander("Fast layer · 1-minute engines", expanded=False):
+        f1, f2, f3 = st.columns(3)
+        f1.metric("1-minute direction", fast_analysis["decision"], f"{fast_analysis['ensemble_score']:+.1f}/100")
+        f2.metric("Signal strength", f"{fast_analysis['signal_strength']:.1f}/100")
+        f3.metric("RSI", f"{fast_analysis['rsi']:.1f}")
+        st.dataframe(pd.DataFrame(fast_analysis["engines"])[["Engine", "Score", "Signal"]].rename(columns={"Signal": "Direction"}),
+                     use_container_width=True, hide_index=True)
+    with st.expander("Contract-horizon layer · 5-minute engines", expanded=False):
+        f1, f2, f3 = st.columns(3)
+        f1.metric("5-minute direction", slow_analysis["decision"], f"{slow_analysis['ensemble_score']:+.1f}/100")
+        f2.metric("Signal strength", f"{slow_analysis['signal_strength']:.1f}/100")
+        f3.metric("Closed 5-minute candles", timeframe_analysis["candles_5m"])
+        st.dataframe(pd.DataFrame(slow_analysis["engines"])[["Engine", "Score", "Signal"]].rename(columns={"Signal": "Direction"}),
+                     use_container_width=True, hide_index=True)
+    st.caption("The 5-minute layer is resampled from five complete 1-minute exchange candles; the current unfinished 5-minute interval is excluded. Liquidity sweep is a wick proxy, not order-book liquidity. Volatility is non-directional.")
+    latest_exchange_age = datetime.now(timezone.utc).timestamp() - float(df["timestamp"].iloc[-1]) / 1000
+    st.success(f"Exchange OHLCV connected: {ex.upper()} • {sym}")
+    st.caption(f"Latest 1-minute exchange candle age: {latest_exchange_age:.0f}s · Updated {datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}")
     a,b,c=st.columns(3); a.metric("BTC proxy",f"${s['price']:,.2f}"); b.metric("RSI",f"{s['rsi']:.1f}"); c.metric("Volume / avg",f"{s['volume']:.2f}x")
-    a,b=st.columns(2); a.metric("Scalp 30–90s",f"{s['scalp']:+.1f}/100","UP bias" if s["scalp"]>=18 else "DOWN bias" if s["scalp"]<=-18 else "Neutral")
-    b.metric("Technical trend score",f"{s['settle']:+.1f}/100","UP technical bias" if s["settle"]>=18 else "DOWN technical bias" if s["settle"]<=-18 else "Neutral")
+    a,b=st.columns(2); a.metric("Scalp heuristic (1m data)",f"{s['scalp']:+.1f}/100","UP bias" if s["scalp"]>=18 else "DOWN bias" if s["scalp"]<=-18 else "Neutral")
+    b.metric("Legacy technical score (1m)",f"{s['settle']:+.1f}/100","UP bias" if s["settle"]>=18 else "DOWN bias" if s["settle"]<=-18 else "Neutral")
     st.caption("Exchange indicators are context only. They do not determine the contract settlement direction and are not probabilities or trade instructions. No Polymarket order book or BBO is used.")
     x,y,z=st.columns(3)
     x.metric("5-minute momentum",f"{s['momentum_5m']:+.3f}%")
@@ -310,8 +341,8 @@ try:
     tfig.add_trace(go.Scatter(x=ch.time,y=ch.ema50,name="EMA 50",mode="lines",line=dict(color="#c49bff",width=1.4)))
     lo=float(ch.close.min()); hi=float(ch.close.max()); pad=max((hi-lo)*.18, float(ch.close.iloc[-1])*.0005)
     tfig.update_layout(height=310,margin=dict(l=8,r=8,t=28,b=8),paper_bgcolor=chart_bg,plot_bgcolor=plot_bg,font=dict(color=chart_text),hovermode="x unified",legend=dict(orientation="h",y=1.12),yaxis=dict(title="USD",tickformat="$,.0f",range=[lo-pad,hi+pad],gridcolor=grid_color),xaxis=dict(title="Time (UTC)",gridcolor="rgba(148,163,184,.12)"))
-    st.subheader("BTC technical price chart · exchange proxy")
-    st.caption("Separate from the BRTI reference monitor; exchange prices are not settlement data.")
+    st.subheader("BTC technical price chart · 1-minute exchange proxy")
+    st.caption("Separate from the BRTI reference monitor; this chart shows 1-minute exchange prices, not contract settlement data.")
     st.plotly_chart(tfig,use_container_width=True,config={"responsive":True,"displaylogo":False,"scrollZoom":True})
 except Exception as e:
     st.error("Crypto data unavailable"); st.code(str(e))
@@ -504,9 +535,9 @@ try:
                         "price_to_beat": opening, "reference_latest": latest,
                         "closing_average": closing_avg, "reference_side": reference_side,
                         "reference_status": reference_status,
-                        "technical_score": s.get("settle") if "s" in globals() else None,
-                        "engine_scores": json.dumps(engine_analysis["scores"]) if "engine_analysis" in globals() else None,
-                        "technical_side": ("UP" if s.get("settle",0)>=18 else "DOWN" if s.get("settle",0)<=-18 else "NEUTRAL") if "s" in globals() else "UNAVAILABLE",
+                        "technical_score": engine_analysis.get("ensemble_score") if "engine_analysis" in globals() else None,
+                        "engine_scores": json.dumps({"1m": fast_analysis["scores"], "5m": slow_analysis["scores"], "combined": {"ensemble_score": engine_analysis["ensemble_score"], "decision": engine_analysis["decision"]}}) if "engine_analysis" in globals() else None,
+                        "technical_side": engine_analysis.get("decision", "UNAVAILABLE") if "engine_analysis" in globals() else "UNAVAILABLE",
                         "seconds_left": seconds_left,
                         "notes": "Reference feed is a 1-second proxy series, not verified official BRTI tick observations."
                     }
@@ -560,48 +591,77 @@ else:
 jdf=journal_rows()
 if not jdf.empty:
     st.subheader("Saved assessments")
-    st.dataframe(jdf,use_container_width=True,hide_index=True)
+    journal_summary = jdf[["id", "created_utc", "horizon", "official_outcome"]].copy()
+    journal_summary["created_utc"] = journal_summary["created_utc"].map(fmt_time)
+    journal_summary = journal_summary.rename(columns={
+        "id": "ID", "created_utc": "Created (UTC)", "horizon": "Contract horizon",
+        "official_outcome": "Official outcome"
+    })
+    st.dataframe(journal_summary, use_container_width=True, hide_index=True)
+    st.caption("Journal timestamps are stored in UTC. Historical entries are displayed as stored; timestamps without an explicit timezone are marked as unspecified rather than silently shifted.")
+    with st.expander("Full journal records and diagnostics"):
+        st.dataframe(jdf, use_container_width=True, hide_index=True)
     csv=jdf.to_csv(index=False).encode("utf-8")
     st.download_button("Download journal backup (CSV)",csv,file_name="btc_prediction_journal.csv",mime="text/csv")
     pending=jdf[jdf.official_outcome.isna()]
     if not pending.empty:
         st.subheader("Review an officially settled contract")
-        row_id=st.selectbox("Select recorded assessment",pending.id.tolist(),format_func=lambda rid: f"#{rid} · {pending.loc[pending.id==rid,'market'].iloc[0]} · {pending.loc[pending.id==rid,'created_utc'].iloc[0]}")
+        row_id=st.selectbox("Select recorded assessment", pending.id.tolist(),
+                            format_func=lambda rid: f"#{rid} · {pending.loc[pending.id==rid,'market'].iloc[0]} · {fmt_time(pending.loc[pending.id==rid,'created_utc'].iloc[0])}")
         outcome=st.selectbox("Official Polymarket outcome",["UP","DOWN"],key="official_outcome_select")
         if st.button("Save official outcome"):
             save_official_outcome(row_id,outcome)
             st.success("Official outcome saved.")
             st.rerun()
-    reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])]
-    reviewed=reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
-    if not reviewed.empty:
-        hits=(reviewed.reference_side==reviewed.official_outcome).sum()
-        st.metric("Reference-indication historical hit rate",f"{hits/len(reviewed)*100:.1f}%",f"{len(reviewed)} reviewed")
+    reference_reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])].copy()
+    reference_reviewed=reference_reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
+    if not reference_reviewed.empty:
+        hits=(reference_reviewed.reference_side==reference_reviewed.official_outcome).sum()
+        st.metric("Reference-indication historical hit rate",f"{hits/len(reference_reviewed)*100:.1f}%",f"{len(reference_reviewed)} reviewed")
         st.caption("Descriptive historical hit rate only. Repeated snapshots are collapsed to one latest record per contract; results can still be affected by selection bias and small samples.")
-        # Per-engine outcomes are calculated only from manually verified outcomes.
+    else:
+        st.caption("Reference hit rate will appear after an eligible reference indication has a manually verified official outcome.")
+
+    # Engine evaluation uses all manually verified outcomes, independently
+    # of whether the reference-indication field was eligible for hit-rate review.
+    engine_reviewed=jdf[jdf.official_outcome.isin(["UP","DOWN"])].copy()
+    engine_reviewed=engine_reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
+    if not engine_reviewed.empty:
+        # Evaluate each timeframe/engine separately by contract horizon.
+        # Older flat snapshots are retained as legacy 1-minute observations.
         engine_results = {}
-        for _, saved in reviewed.iterrows():
+        for _, saved in engine_reviewed.iterrows():
             try:
                 recorded = json.loads(saved.get("engine_scores") or "{}")
             except (TypeError, json.JSONDecodeError):
                 recorded = {}
-            for engine_name, raw_score in recorded.items():
-                if saved["official_outcome"] not in ("UP", "DOWN"):
-                    continue
-                predicted_side = "UP" if float(raw_score) >= 18 else "DOWN" if float(raw_score) <= -18 else None
-                if predicted_side is None:
-                    continue
-                stats = engine_results.setdefault(engine_name, {"correct": 0, "total": 0})
-                stats["total"] += 1
-                stats["correct"] += int(predicted_side == saved["official_outcome"])
+            if not isinstance(recorded, dict):
+                continue
+            if any(key in recorded for key in ("1m", "5m")):
+                layers = [(key, value) for key, value in recorded.items()
+                          if key in ("1m", "5m") and isinstance(value, dict)]
+            else:
+                layers = [("legacy 1m", recorded)]
+            for timeframe, layer_scores in layers:
+                for engine_name, raw_score in layer_scores.items():
+                    try:
+                        numeric_score = float(raw_score)
+                    except (TypeError, ValueError):
+                        continue
+                    predicted_side = "UP" if numeric_score >= 18 else "DOWN" if numeric_score <= -18 else None
+                    if predicted_side is None:
+                        continue
+                    key = (str(saved.get("horizon") or "unknown"), timeframe, engine_name)
+                    stats = engine_results.setdefault(key, {"correct": 0, "total": 0})
+                    stats["total"] += 1
+                    stats["correct"] += int(predicted_side == saved["official_outcome"])
         if engine_results:
-            engine_perf = [{"Engine": name, "Correct": v["correct"], "Evaluated": v["total"],
-                            "Hit rate": f"{v['correct']/v['total']:.1%}"}
-                           for name, v in sorted(engine_results.items())]
-            st.subheader("Individual engine historical performance")
+            engine_perf = [{"Horizon": horizon, "Layer": timeframe, "Engine": name,
+                            "Correct / evaluated · hit rate": f"{v['correct']} / {v['total']} · {v['correct']/v['total']:.1%}"}
+                           for (horizon, timeframe, name), v in sorted(engine_results.items())]
+            st.subheader("Individual engine historical performance by horizon")
             st.dataframe(pd.DataFrame(engine_perf), use_container_width=True, hide_index=True)
-            st.caption("Only saved engine scores with manually verified UP/DOWN outcomes are counted. Neutral engine scores are excluded; these are descriptive results, not calibrated probabilities.")
-
+            st.caption("Only saved engine scores with manually verified UP/DOWN outcomes are counted. Neutral scores are excluded. Older flat snapshots are labeled legacy 1m; all figures are descriptive, not probabilities.")
 else:
     st.info("No assessments recorded yet. Records become available when the selected contract and reference feed pass validation.")
 
