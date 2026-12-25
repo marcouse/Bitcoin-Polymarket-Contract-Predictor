@@ -10,7 +10,8 @@ import argparse
 import json
 from pathlib import Path
 
-import ccxt
+import time
+import requests
 import numpy as np
 import pandas as pd
 
@@ -23,29 +24,56 @@ HISTORY_LIMIT = 1_000
 
 
 def fetch_history(days: int, output: str) -> pd.DataFrame:
+    """Fetch public Coinbase Exchange BTC-USD 1m candles in <=300-candle pages."""
     if days < 2:
         raise ValueError("Use at least two days of history.")
-    exchange = ccxt.binance({"enableRateLimit": True, "timeout": 30000})
-    symbol = "BTC/USDT"
-    since = exchange.milliseconds() - days * 86_400_000
+    base_url = "https://api.exchange.coinbase.com"
+    product = "BTC-USD"
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Bitcoin-Polymarket-Contract-Predictor/1.0",
+        "Accept": "application/json",
+    })
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    start = now - pd.Timedelta(days=days)
     rows: list[list[float]] = []
-    while since < exchange.milliseconds():
-        batch = exchange.fetch_ohlcv(symbol, timeframe="1m", since=since, limit=1000)
-        if not batch:
-            break
-        rows.extend(batch)
-        next_since = int(batch[-1][0]) + CANDLE_MS
-        if next_since <= since:
-            raise RuntimeError("Exchange pagination did not advance.")
-        since = next_since
-        if len(batch) < 1000:
-            break
+    cursor = start
+    page = pd.Timedelta(minutes=300)
+    while cursor < now:
+        page_end = min(cursor + page, now)
+        params = {
+            "granularity": 60,
+            "start": cursor.isoformat().replace("+00:00", "Z"),
+            "end": page_end.isoformat().replace("+00:00", "Z"),
+        }
+        response = session.get(
+            f"{base_url}/products/{product}/candles",
+            params=params,
+            timeout=30,
+        )
+        response.raise_for_status()
+        batch = response.json()
+        if not isinstance(batch, list):
+            raise RuntimeError(f"Unexpected Coinbase candle response: {batch!r}")
+        # Coinbase rows: [time, low, high, open, close, volume].
+        for candle in batch:
+            if len(candle) != 6:
+                continue
+            ts, low, high, opening, closing, volume = candle
+            rows.append([
+                int(ts) * 1000, float(opening), float(high),
+                float(low), float(closing), float(volume),
+            ])
+        cursor = page_end
+        time.sleep(0.12)
     if not rows:
-        raise RuntimeError("Exchange returned no historical candles.")
-    frame = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
+        raise RuntimeError("Coinbase returned no BTC-USD historical candles.")
+    frame = pd.DataFrame(
+        rows, columns=["timestamp", "open", "high", "low", "close", "volume"]
+    )
     frame = frame.drop_duplicates("timestamp", keep="last").sort_values("timestamp")
-    now_ms = exchange.milliseconds()
-    frame = frame[frame["timestamp"] + CANDLE_MS <= now_ms].reset_index(drop=True)
+    frame = frame[frame["timestamp"] + CANDLE_MS <= int(now.timestamp() * 1000)]
+    frame = frame.reset_index(drop=True)
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(output, index=False)
     return frame
@@ -153,7 +181,7 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         raise ValueError("No eligible five-minute contracts could be evaluated.")
     report = {
         "method": "chronological walk-forward; 1m candles; 5m boundary decisions",
-        "data_source": "Binance BTC/USDT OHLCV",
+        "data_source": "Coinbase Exchange BTC-USD OHLCV",
         "settlement_note": "Exchange-candle proxy only; not official BRTI or Polymarket settlement.",
         "lookahead_control": "Each decision uses only fully closed candles timestamped before its 5m boundary; outcome uses the subsequent 5m candle window.",
         "v2_baseline": summarize(results, "v2_decision"),
@@ -171,7 +199,7 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", help="Existing 1m OHLCV CSV; otherwise fetch public Binance data.")
+    parser.add_argument("--input", help="Existing 1m OHLCV CSV; otherwise fetch public Coinbase Exchange data.")
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--output-dir", default="backtest-results")
     args = parser.parse_args()
@@ -181,7 +209,7 @@ def main() -> None:
         candles = pd.read_csv(args.input)
         source_file = args.input
     else:
-        source_file = str(output_dir / "btc_usdt_1m.csv")
+        source_file = str(output_dir / "btc_usd_1m.csv")
         candles = fetch_history(args.days, source_file)
     report, rows = walk_forward_backtest(candles)
     report["candles_file"] = source_file
