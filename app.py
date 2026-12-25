@@ -388,7 +388,7 @@ try:
         st.caption("Contract-aligned monitor. Before the final minute, the live price is only an indication. During the final minute, the app evaluates the contract's closing window as it develops.")
         live_col, refresh_col = st.columns([2, 1])
         with live_col:
-            live_chart = st.toggle("Live chart refresh", value=True, key="live_chart_refresh")
+            live_chart = st.toggle("Live chart refresh", value=False, key="live_chart_refresh", help="Off by default so automatic reruns cannot interrupt journal entry. Turn on only while monitoring the live chart.")
         with refresh_col:
             st.caption("Refreshes about every 5 seconds" if live_chart else "Auto-refresh paused")
         if live_chart:
@@ -608,13 +608,26 @@ if not jdf.empty:
     pending=jdf[jdf.official_outcome.isna()]
     if not pending.empty:
         st.subheader("Review an officially settled contract")
-        row_id=st.selectbox("Select recorded assessment", pending.id.tolist(),
-                            format_func=lambda rid: f"#{rid} · {pending.loc[pending.id==rid,'market'].iloc[0]} · {fmt_time(pending.loc[pending.id==rid,'created_utc'].iloc[0])}")
-        outcome=st.selectbox("Official Polymarket outcome",["UP","DOWN"],key="official_outcome_select")
-        if st.button("Save official outcome"):
-            save_official_outcome(row_id,outcome)
-            st.success("Official outcome saved.")
-            st.rerun()
+        # Keep both selectors and submission in one form. Streamlit forms prevent
+        # selector changes from triggering a full app rerun before submission.
+        with st.form("manual_official_outcome_form", clear_on_submit=False):
+            row_id=st.selectbox("Select recorded assessment", pending.id.tolist(),
+                                format_func=lambda rid: f"#{rid} · {pending.loc[pending.id==rid,'market'].iloc[0]} · {fmt_time(pending.loc[pending.id==rid,'created_utc'].iloc[0])}")
+            outcome=st.selectbox("Official Polymarket outcome",["UP","DOWN"],key="official_outcome_select")
+            submitted=st.form_submit_button("Save official outcome", type="primary", use_container_width=True)
+        if submitted:
+            try:
+                save_official_outcome(row_id,outcome)
+                # Verify the committed value by reading it back before showing success.
+                verified=journal_rows()
+                saved=verified.loc[verified["id"]==row_id, "official_outcome"]
+                if saved.empty or str(saved.iloc[0]) != outcome:
+                    raise RuntimeError("The database did not return the saved outcome after the update.")
+                st.success(f"Official outcome {outcome} saved and verified for journal entry #{row_id}.")
+                st.rerun()
+            except Exception as save_error:
+                st.error("Could not save the official outcome. Your entry has not been confirmed.")
+                st.caption(f"Database error: {str(save_error)[:300]}")
     reference_reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])].copy()
     reference_reviewed=reference_reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
     if not reference_reviewed.empty:
