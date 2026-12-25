@@ -123,6 +123,19 @@ def summarize(rows: pd.DataFrame, decision_column: str) -> dict:
     }
 
 
+def has_contiguous_history(history: pd.DataFrame, boundary_ms: int, count: int = 300) -> bool:
+    """Require exactly count consecutive completed minute bars before a boundary."""
+    expected = np.arange(boundary_ms - count * CANDLE_MS, boundary_ms, CANDLE_MS, dtype="int64")
+    actual = history["timestamp"].to_numpy(dtype="int64")
+    return len(actual) == count and np.array_equal(actual, expected)
+
+
+def has_complete_outcome_window(by_timestamp: pd.DataFrame, boundary_ms: int) -> bool:
+    """Require all five 1m candles in the five-minute outcome window."""
+    expected = range(boundary_ms, boundary_ms + CONTRACT_MS, CANDLE_MS)
+    return all(ts in by_timestamp.index for ts in expected)
+
+
 def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
     required = {"timestamp", "open", "high", "low", "close", "volume"}
     missing = required.difference(candles.columns)
@@ -158,12 +171,10 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         history = data[data["timestamp"] + CANDLE_MS <= boundary].tail(HISTORY_LIMIT).tail(300)
         open_ts = boundary
         close_ts = boundary + CONTRACT_MS - CANDLE_MS
-        expected_history_ts = np.arange(boundary - 300 * CANDLE_MS, boundary, CANDLE_MS, dtype="int64")
-        expected_outcome_ts = list(range(open_ts, boundary + CONTRACT_MS, CANDLE_MS))
-        if len(history) < 300 or not np.array_equal(history["timestamp"].to_numpy(dtype="int64"), expected_history_ts):
+        if not has_contiguous_history(history, boundary, count=300):
             skipped_history_gap += 1
             continue
-        if any(ts not in by_ts.index for ts in expected_outcome_ts):
+        if not has_complete_outcome_window(by_ts, boundary):
             skipped_outcome_gap += 1
             continue
         opening = float(by_ts.loc[open_ts, "open"])
