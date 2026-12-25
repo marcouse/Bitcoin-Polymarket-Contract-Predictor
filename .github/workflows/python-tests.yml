@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/v3-market-context
+      - feature/v4-adaptive-learning
   pull_request:
     branches:
       - main
