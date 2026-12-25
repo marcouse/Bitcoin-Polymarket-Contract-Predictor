@@ -292,12 +292,12 @@ try:
     slow_analysis = timeframe_analysis["5m"]
     engine_analysis = timeframe_analysis["combined"]
     st.subheader("Multi-timeframe market analysis")
-    st.caption("The 1-minute layer detects faster moves. The 5-minute layer uses only completed five-candle OHLCV bars. Both are exchange proxies, not BRTI settlement data.")
+    st.caption("The 1-minute layer uses the latest exchange candles and can change while the current minute is forming. The 5-minute layer uses only completed bars built from five 1-minute candles. Both are exchange proxies, not BRTI settlement data.")
     e1, e2, e3 = st.columns(3)
     e1.metric("Combined decision", engine_analysis["decision"], f"Direction score {engine_analysis['ensemble_score']:+.1f}/100")
-    e2.metric("Combined signal strength", f"{engine_analysis['signal_strength']:.1f}/100", "Weakest layer · heuristic")
+    e2.metric("Cross-timeframe strength", f"{engine_analysis['signal_strength']:.1f}/100", "Conservative heuristic · not probability")
     e3.metric("Timeframe alignment", engine_analysis["alignment"], f"1m {engine_analysis['fast_decision']} · 5m {engine_analysis['slow_decision']}")
-    st.caption("Direction score is signed (positive/negative); signal strength measures the weaker timeframe's heuristic strength. Neither is a probability.")
+    st.caption("The signed direction score weights 1-minute analysis at 40% and 5-minute analysis at 60%. Cross-timeframe strength starts from the weaker layer and is reduced when the layers do not confirm. Neither is a probability.")
     if engine_analysis["alignment"] == "CONFLICT":
         st.warning("The 1-minute and 5-minute layers point in opposite directions. Combined decision is NO TRADE.")
     elif engine_analysis["decision"] == "NO TRADE":
