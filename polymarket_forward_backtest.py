@@ -97,6 +97,14 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
     return by_start
 
 
+def utc_epoch_seconds(values: pd.Series) -> pd.Series:
+    """Convert UTC timestamps to Unix seconds independent of pandas datetime resolution."""
+    parsed = pd.to_datetime(values, utc=True, errors="raise")
+    # Pandas may infer datetime64[s], [ms], or [ns]. Normalize explicitly
+    # before extracting integer values so seconds are never divided as ns.
+    return parsed.dt.as_unit("s").astype("int64")
+
+
 def first_entry_price(token_id: str, start: int, session: requests.Session):
     response = session.get(
         f"{CLOB}/prices-history",
@@ -138,10 +146,11 @@ def main():
     print("Fetching resolved Polymarket BTC 5m events...", flush=True)
     events = fetch_closed_events(args.days, session)
     predictions = pd.read_csv(args.input)
-    predictions["start_epoch"] = pd.to_datetime(
-        predictions["boundary_utc"], utc=True
-    ).astype("int64") // 1_000_000_000
-    predictions["start_epoch"] = predictions["start_epoch"].astype("int64")
+    if "boundary_utc" not in predictions.columns:
+        raise ValueError("Prediction input is missing required boundary_utc column.")
+    predictions["start_epoch"] = utc_epoch_seconds(predictions["boundary_utc"])
+    if (predictions["start_epoch"] % FIVE_MIN != 0).any():
+        raise RuntimeError("Prediction timestamps must align to exact five-minute UTC contract boundaries.")
     # Each five-minute contract must map to exactly one feature row. If an
     # upstream CSV contains repeated timestamps, collapse only byte-for-byte
     # equivalent rows; conflicting features/outcomes are an integrity error.
