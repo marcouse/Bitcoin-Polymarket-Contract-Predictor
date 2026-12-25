@@ -77,7 +77,7 @@ def analyze_engines(df: pd.DataFrame) -> dict:
     sr = 0.65 * _clip((range_pos - 0.5) * 2)
     sr += 0.35 * (1 if c.iloc[-1] > prior_high else -1 if c.iloc[-1] < prior_low else 0)
 
-    # Reversal risk: extreme RSI plus rejection wick against the latest candle.
+    # Reversal: extreme RSI plus rejection wick against the latest candle.
     candle_range = max(float(h.iloc[-1] - l.iloc[-1]), 1e-9)
     upper_wick = (h.iloc[-1] - max(o.iloc[-1], c.iloc[-1])) / candle_range
     lower_wick = (min(o.iloc[-1], c.iloc[-1]) - l.iloc[-1]) / candle_range
@@ -111,14 +111,14 @@ def analyze_engines(df: pd.DataFrame) -> dict:
         "Volume": round(volume_score, 1),
         "Volatility": 0.0,
         "Support / resistance": round(100 * _clip(sr), 1),
-        "Reversal risk": round(100 * _clip(reversal), 1),
+        "Reversal": round(100 * _clip(reversal), 1),
         "Pattern": round(100 * _clip(pattern), 1),
         "Liquidity sweep proxy": round(100 * _clip(sweep), 1),
     }
     weights = {
         "Trend": 0.22, "Momentum": 0.22, "Volume": 0.16,
         "Volatility": 0.00, "Support / resistance": 0.14,
-        "Reversal risk": 0.10, "Pattern": 0.08,
+        "Reversal": 0.10, "Pattern": 0.08,
         "Liquidity sweep proxy": 0.08,
     }
     ensemble = sum(scores[name] * weight for name, weight in weights.items())
@@ -144,7 +144,7 @@ def analyze_engines(df: pd.DataFrame) -> dict:
         "Volume": f"Relative exchange volume {rel_vol:.2f}x; signed candle pressure",
         "Volatility": f"{volatility_regime} ATR regime (percentile {vol_rank:.0%}); non-directional",
         "Support / resistance": "Recent range position and breakout check",
-        "Reversal risk": "RSI extremes and rejection-wick proxy",
+        "Reversal": "RSI extremes and rejection-wick proxy",
         "Pattern": "Engulfing candle and short-term price impulse",
         "Liquidity sweep proxy": "Wick-through-and-reclaim proxy; not order-book liquidity",
     }
