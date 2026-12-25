@@ -9,7 +9,7 @@ from analysis_engines import analyze_engines
 st.set_page_config(page_title="BTC Prediction Lab", page_icon="₿", layout="wide", initial_sidebar_state="collapsed")
 
 light_mode = st.sidebar.toggle("Light mode", value=True, key="light_mode")
-theme_css = """
+theme_css = ("""
 .stApp { background:linear-gradient(180deg,#f7f3ea,#f1ece2); color:#302d27; }
 h1,h2,h3 { color:#302d27 !important; } p,label,.stMarkdown { color:#403a31; }
 [data-testid="stMetric"] { background:#fffdf8; border:1px solid #d8cfbf; border-radius:16px; padding:16px; }
@@ -38,7 +38,7 @@ h1,h2,h3 { color:#f3f6ff !important; } p,label,.stMarkdown { color:#d8e1f1; }
 .hero-kicker { color:#9eb5ff; text-transform:uppercase; letter-spacing:.12em; font-size:.72rem; font-weight:700; }
 .hero-title { color:#f6f8ff; font-family:'Space Grotesk',sans-serif; font-size:2rem; font-weight:700; }
 .hero-sub,.section-note { color:#b9c7dc; } hr { border-color:rgba(148,163,184,.16) !important; }
-"""
+""")
 chart_bg = "#fffdf8" if light_mode else "rgba(0,0,0,0)"
 plot_bg = "#ffffff" if light_mode else "rgba(13,20,36,.55)"
 chart_text = "#302d27" if light_mode else "#d8e1f1"
