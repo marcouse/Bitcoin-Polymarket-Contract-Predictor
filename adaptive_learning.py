@@ -117,24 +117,27 @@ class AdaptiveLogisticModel:
 
 def run_walk_forward_learning(
     rows: pd.DataFrame, min_train: int = 500, retrain_every: int = 100,
-    threshold: float = 0.55,
+    threshold: float = 0.55, test_fraction: float = 0.5,
 ) -> tuple[dict, pd.DataFrame]:
-    """Expanding-window evaluation; each prediction uses strictly earlier labels."""
+    """Train on the first chronological block, then adapt only from matured prior outcomes in the untouched forward block."""
     required = set(FEATURE_COLUMNS) | {"outcome", "boundary_utc"}
     missing = required.difference(rows.columns)
     if missing:
         raise ValueError(f"Missing learning columns: {', '.join(sorted(missing))}")
-    if min_train < 100 or retrain_every < 1 or not 0.5 < threshold < 1:
-        raise ValueError("Invalid training size, retrain interval, or confidence threshold.")
+    if min_train < 100 or retrain_every < 1 or not 0.5 < threshold < 1 or not 0 < test_fraction < 1:
+        raise ValueError("Invalid training size, retrain interval, threshold, or test fraction.")
     data = rows.copy().reset_index(drop=True)
     x = data[FEATURE_COLUMNS].astype(float).to_numpy()
     y = (data["outcome"].astype(str).to_numpy() == "UP").astype(float)
     if not np.isfinite(x).all():
         raise ValueError("Learning feature matrix contains non-finite values.")
+    test_start = max(min_train, int(len(data) * (1.0 - test_fraction)))
+    if test_start >= len(data) - 1:
+        raise ValueError("Not enough rows remain for a forward test after the training period.")
     output = []
     model = None
     last_fit = -1
-    for i in range(min_train, len(data)):
+    for i in range(test_start, len(data)):
         if model is None or i - last_fit >= retrain_every:
             model = AdaptiveLogisticModel().fit(x[:i], y[:i])
             last_fit = i
@@ -161,6 +164,9 @@ def run_walk_forward_learning(
         "method": "expanding-window chronological walk-forward logistic regression",
         "feature_columns": FEATURE_COLUMNS,
         "training_policy": "Only labels strictly earlier than each prediction are used; refit every configured interval.",
+        "initial_training_rows": int(test_start), "test_start_row": int(test_start),
+        "test_fraction": test_fraction,
+        "training_policy_detail": "Initial fit uses only the chronological pre-test block. During the forward test, the model refits every configured interval using only outcomes completed before the current prediction; no future labels are used.",
         "minimum_training_rows": min_train, "retrain_every": retrain_every,
         "confidence_threshold": threshold,
         "evaluated_rows": int(len(scored)), "signals": int(n),
