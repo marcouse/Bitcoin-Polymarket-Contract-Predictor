@@ -24,6 +24,6 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
       - name: Compile application and analysis modules
-        run: python -m py_compile app.py analysis_engines.py background_collector.py
+        run: python -m py_compile app.py analysis_engines.py background_collector.py ingest_proxy_archive.py
       - name: Run analysis engine tests
         run: python -m unittest discover -s tests -v
