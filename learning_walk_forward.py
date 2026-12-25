@@ -1,4 +1,7 @@
-"""Train and evaluate the experimental adaptive model on validated backtest rows."""
+"""Train and evaluate the experimental adaptive model on validated backtest rows.
+
+Predictions must be chronologically sorted and contain only verified proxy outcomes.
+"""
 from __future__ import annotations
 
 import argparse
