@@ -15,7 +15,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@v4
@@ -24,12 +24,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Collect current contract observations
+      - name: Repeatedly collect BTC 5-minute proxy observations
+        env:
+          COLLECTOR_RUNTIME_SECONDS: "230"
+          COLLECTOR_POLL_SECONDS: "5"
         run: python background_collector.py
 
-      - name: Commit observations
+      - name: Commit proxy observations and collector state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/background_observations.jsonl
-          git diff --cached --quiet || (git commit -m "Update BTC background observations" && git push)
+          git add data/background_observations.jsonl data/proxy_candles.jsonl data/active_contracts.json
+          git diff --cached --quiet || (git commit -m "Update BTC proxy observations" && git push)
