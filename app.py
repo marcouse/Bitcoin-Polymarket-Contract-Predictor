@@ -4,47 +4,65 @@ import ccxt, requests, pandas as pd, numpy as np
 import plotly.graph_objects as go
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime, timezone
+from analysis_engines import analyze_engines
 
 st.set_page_config(page_title="BTC Prediction Lab", page_icon="₿", layout="wide", initial_sidebar_state="collapsed")
 
-# Modern dark dashboard styling: responsive spacing, softer surfaces, clear hierarchy.
+light_mode = st.sidebar.toggle("Light mode", value=True, key="light_mode")
+theme_css = ("""
+.stApp { background:linear-gradient(180deg,#f7f3ea,#f1ece2); color:#302d27; }
+h1,h2,h3 { color:#302d27 !important; } p,label,.stMarkdown { color:#403a31; }
+[data-testid="stMetric"] { background:#fffdf8; border:1px solid #d8cfbf; border-radius:16px; padding:16px; }
+[data-testid="stMetricLabel"],small,.stCaption,[data-testid="stCaptionContainer"] { color:#746a59 !important; }
+[data-testid="stMetricValue"] { color:#302d27 !important; }
+.stButton>button { background:#315f9b; color:white; border:1px solid #274d7e; border-radius:10px; }
+.stSelectbox [data-baseweb="select"]>div,.stTextInput input { background:#fffdf8; border-color:#d8cfbf; }
+[data-testid="stExpander"] { background:#fffdf8; border:1px solid #d8cfbf; border-radius:12px; }
+[data-testid="stDataFrame"] { border:1px solid #d8cfbf; border-radius:12px; }
+.hero { padding:24px 26px; border-radius:20px; background:linear-gradient(115deg,#e9e1d2,#fffdf8); border:1px solid #d8cfbf; margin-bottom:18px; }
+.hero-kicker { color:#315f9b; text-transform:uppercase; letter-spacing:.12em; font-size:.72rem; font-weight:700; }
+.hero-title { color:#302d27; font-family:'Space Grotesk',sans-serif; font-size:2rem; font-weight:700; }
+.hero-sub,.section-note { color:#746a59; } hr { border-color:#d8cfbf !important; }
+"""
+if light_mode else """
+.stApp { background:linear-gradient(180deg,#0b1020,#0d1424); color:#edf3ff; }
+h1,h2,h3 { color:#f3f6ff !important; } p,label,.stMarkdown { color:#d8e1f1; }
+[data-testid="stMetric"] { background:#131b2e; border:1px solid rgba(148,163,184,.16); border-radius:16px; padding:16px; }
+[data-testid="stMetricLabel"],small,.stCaption,[data-testid="stCaptionContainer"] { color:#9aa9c0 !important; }
+[data-testid="stMetricValue"] { color:#f4f7ff !important; }
+.stButton>button { background:#5478e8; color:white; border:1px solid #6c8df2; border-radius:10px; }
+.stSelectbox [data-baseweb="select"]>div,.stTextInput input { background:#151f33; border-color:rgba(148,163,184,.16); }
+[data-testid="stExpander"] { background:#121c2e; border:1px solid rgba(148,163,184,.16); border-radius:12px; }
+[data-testid="stDataFrame"] { border:1px solid rgba(148,163,184,.16); border-radius:12px; }
+.hero { padding:24px 26px; border-radius:20px; background:linear-gradient(115deg,#22355b,#13243a); border:1px solid rgba(124,156,255,.22); margin-bottom:18px; }
+.hero-kicker { color:#9eb5ff; text-transform:uppercase; letter-spacing:.12em; font-size:.72rem; font-weight:700; }
+.hero-title { color:#f6f8ff; font-family:'Space Grotesk',sans-serif; font-size:2rem; font-weight:700; }
+.hero-sub,.section-note { color:#b9c7dc; } hr { border-color:rgba(148,163,184,.16) !important; }
+""")
+chart_bg = "#fffdf8" if light_mode else "rgba(0,0,0,0)"
+plot_bg = "#ffffff" if light_mode else "rgba(13,20,36,.55)"
+chart_text = "#302d27" if light_mode else "#d8e1f1"
+grid_color = "rgba(116,106,89,.18)" if light_mode else "rgba(148,163,184,.12)"
+
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-:root { --bg:#0b1020; --panel:#131b2e; --panel2:#18243a; --line:rgba(148,163,184,.16); --muted:#9aa9c0; --text:#edf3ff; --accent:#7c9cff; --mint:#45d6b0; }
-.stApp { background: radial-gradient(ellipse at 12% 0%, rgba(54,85,160,.20), transparent 36%), linear-gradient(180deg,#0b1020 0%,#0d1424 55%,#0a1020 100%); color:var(--text); font-family:'DM Sans',sans-serif; }
-.block-container { max-width:1180px; padding-top:2.2rem; padding-bottom:4rem; }
-h1,h2,h3 { font-family:'Space Grotesk','DM Sans',sans-serif !important; letter-spacing:-.035em; color:#f3f6ff !important; }
-h1 { font-size:2.35rem !important; font-weight:700 !important; }
-h2 { font-size:1.55rem !important; margin-top:1.2rem !important; }
-h3 { font-size:1.15rem !important; }
-p, label, .stMarkdown { color:#d8e1f1; }
-small, .stCaption, [data-testid="stCaptionContainer"] { color:var(--muted) !important; }
-[data-testid="stMetric"] { background:linear-gradient(145deg,rgba(25,38,62,.96),rgba(17,27,45,.96)); border:1px solid var(--line); border-radius:18px; padding:17px 19px; min-height:112px; box-shadow:0 8px 24px rgba(0,0,0,.14); }
-[data-testid="stMetricLabel"] { color:#aab8cf !important; font-size:.88rem !important; }
-[data-testid="stMetricValue"] { color:#f4f7ff !important; font-family:'Space Grotesk',sans-serif; font-weight:600; }
-[data-testid="stMetricDelta"] { font-size:.82rem !important; }
-[data-testid="stAlert"] { border-radius:16px; border:1px solid var(--line); }
-.stButton>button { border-radius:12px; border:1px solid rgba(124,156,255,.35); background:linear-gradient(135deg,#5478e8,#6c8df2); color:white; font-weight:600; padding:.55rem 1rem; transition:all .18s ease; }
-.stButton>button:hover { border-color:#a8bcff; color:white; transform:translateY(-1px); box-shadow:0 8px 22px rgba(74,111,230,.24); }
-.stSelectbox [data-baseweb="select"]>div, .stTextInput input { background:#151f33; border-color:var(--line); border-radius:12px; }
-[data-testid="stExpander"] { border:1px solid var(--line); border-radius:14px; background:rgba(18,28,46,.55); }
-hr { border-color:var(--line) !important; }
-[data-testid="stDataFrame"] { border:1px solid var(--line); border-radius:14px; overflow:hidden; }
-.hero { padding:25px 27px; border-radius:22px; border:1px solid rgba(124,156,255,.22); background:linear-gradient(115deg,rgba(34,53,91,.92),rgba(19,31,52,.92) 60%,rgba(19,42,57,.9)); margin-bottom:18px; box-shadow:0 14px 36px rgba(0,0,0,.18); }
-.hero-kicker { color:#9eb5ff; text-transform:uppercase; letter-spacing:.13em; font-size:.72rem; font-weight:700; margin-bottom:8px; }
-.hero-title { color:#f6f8ff; font-family:'Space Grotesk',sans-serif; font-size:2rem; line-height:1.12; font-weight:700; letter-spacing:-.04em; }
-.hero-sub { color:#b9c7dc; margin-top:9px; font-size:.96rem; }
-.section-note { color:#9eacc2; font-size:.88rem; margin-top:-5px; margin-bottom:14px; }
-@media(max-width:700px){ .block-container{padding-left:1rem;padding-right:1rem;padding-top:1.2rem;} .hero{padding:20px;border-radius:18px;} .hero-title{font-size:1.65rem;} h1{font-size:1.85rem !important;} [data-testid="stMetric"]{padding:13px;min-height:100px;} }
+THEME_CSS_PLACEHOLDER
+.block-container { max-width:1180px; padding-top:1.8rem; padding-bottom:4rem; }
+h1 { font-size:2.25rem !important; font-weight:700 !important; }
+h2 { font-size:1.5rem !important; margin-top:1.2rem !important; }
+h3 { font-size:1.12rem !important; }
+[data-testid="stMetric"] { min-height:105px; }
+.section-note { font-size:.88rem; margin-top:-5px; margin-bottom:14px; }
+@media(max-width:700px){ .block-container{padding-left:1rem;padding-right:1rem;padding-top:1rem;} .hero{padding:19px;border-radius:16px;} .hero-title{font-size:1.6rem;} h1{font-size:1.8rem !important;} [data-testid="stMetric"]{padding:12px;min-height:96px;} }
 </style>
 <div class="hero">
   <div class="hero-kicker">Market intelligence · Read-only</div>
   <div class="hero-title">₿ BTC Prediction Lab</div>
-  <div class="hero-sub">Technical momentum, volatility and Polymarket US BRTI reference monitoring — in one workspace.</div>
+  <div class="hero-sub">Multi-engine technical analysis and Polymarket US BRTI reference monitoring — in one workspace.</div>
 </div>
-""", unsafe_allow_html=True)
-st.caption("v1.3 • Evidence-gated signals, historical reliability and calibration review.")
+""".replace("THEME_CSS_PLACEHOLDER", theme_css), unsafe_allow_html=True)
+st.caption("v2.0 • Multi-engine analysis, evidence-gated settlement monitoring and historical review.")
 st.info("The Polymarket US reference-price feed is displayed separately from exchange technical indicators. Exchange data are supporting signals only; the contract settles using its specified BRTI rules.")
 
 BASE = "https://gateway.polymarket.us"
@@ -163,20 +181,22 @@ def score(df):
     """Transparent technical heuristic; deliberately not a probability."""
     c=df.close; e9=c.ewm(span=9,adjust=False).mean(); e21=c.ewm(span=21,adjust=False).mean(); e50=c.ewm(span=50,adjust=False).mean()
     d=c.diff(); g=d.clip(lower=0).ewm(alpha=1/14,adjust=False).mean(); l=(-d.clip(upper=0)).ewm(alpha=1/14,adjust=False).mean()
-    rsi=(100-100/(1+g/l.replace(0,np.nan))).fillna(50)
+    rsi=100-100/(1+g/l.replace(0,np.nan))
+    rsi=rsi.mask((l==0)&(g>0),100.0).fillna(50.0)
     macd=c.ewm(span=12,adjust=False).mean()-c.ewm(span=26,adjust=False).mean(); ms=macd.ewm(span=9,adjust=False).mean()
     tr=pd.concat([df.high-df.low,(df.high-df.close.shift()).abs(),(df.low-df.close.shift()).abs()],axis=1).max(axis=1)
     atr=tr.ewm(alpha=1/14,adjust=False).mean()
     va=df.volume.rolling(30).mean().iloc[-1]; vr=float(df.volume.iloc[-1]/va) if va and va>0 else 1.0
-    trend=(.5 if e9.iloc[-1]>e21.iloc[-1] else -.5)+(.5 if e21.iloc[-1]>e50.iloc[-1] else -.5)
+    trend=.5*float(np.sign(e9.iloc[-1]-e21.iloc[-1]))+.5*float(np.sign(e21.iloc[-1]-e50.iloc[-1]))
     momentum=float(np.clip((rsi.iloc[-1]-50)/15,-1,1))
     macd_signal=float(np.clip((macd-ms).iloc[-1]/max(float(atr.iloc[-1]),1e-9)*8,-1,1))
     vwap=(df.close*df.volume).tail(30).sum()/max(df.volume.tail(30).sum(),1e-9)
-    vwap_signal=1.0 if c.iloc[-1]>vwap else -1.0
+    vwap_signal=float(np.sign(c.iloc[-1]-vwap))
     candle_signal=float(np.sign(df.close.iloc[-1]-df.open.iloc[-1])*np.clip((vr-1)/2,0,1))
     hi=float(df.high.iloc[-21:-1].max()); lo=float(df.low.iloc[-21:-1].min())
-    pos=(float(c.iloc[-1])-lo)/max(hi-lo,1e-9)
-    structure=.7 if pos>.75 else -.7 if pos<.25 else float((pos-.5)*1.2)
+    span=hi-lo
+    pos=(float(c.iloc[-1])-lo)/span if span>1e-12 else .5
+    structure=(.7 if pos>.75 else -.7 if pos<.25 else float((pos-.5)*1.2)) if span>1e-12 else 0.0
     tech=100*(.27*trend+.22*momentum+.18*macd_signal+.13*vwap_signal+.08*candle_signal+.12*structure)
     scalp=float(np.clip(.55*tech+.45*100*candle_signal,-100,100))
     return {"price":float(c.iloc[-1]),"rsi":float(rsi.iloc[-1]),"volume":vr,"atr":float(atr.iloc[-1]),
@@ -202,19 +222,22 @@ DB_PATH = os.path.join(os.path.dirname(__file__), "prediction_journal.sqlite")
 def journal_conn():
     con=sqlite3.connect(DB_PATH,timeout=10)
     con.execute("CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY AUTOINCREMENT, created_utc TEXT NOT NULL, market TEXT, slug TEXT, horizon TEXT, window_start TEXT, window_end TEXT, price_to_beat REAL, reference_latest REAL, closing_average REAL, reference_side TEXT, reference_status TEXT, technical_score REAL, technical_side TEXT, seconds_left REAL, official_outcome TEXT, notes TEXT)")
+    columns = {row[1] for row in con.execute("PRAGMA table_info(predictions)").fetchall()}
+    if "engine_scores" not in columns:
+        con.execute("ALTER TABLE predictions ADD COLUMN engine_scores TEXT")
     con.commit()
     return con
 
 def journal_rows():
     con=journal_conn()
-    rows=con.execute("SELECT id,created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,official_outcome FROM predictions ORDER BY id DESC").fetchall()
+    rows=con.execute("SELECT id,created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,official_outcome,engine_scores FROM predictions ORDER BY id DESC").fetchall()
     con.close()
-    cols=["id","created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","official_outcome"]
+    cols=["id","created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","official_outcome","engine_scores"]
     return pd.DataFrame(rows,columns=cols)
 
 def save_prediction(record):
     con=journal_conn()
-    con.execute("INSERT INTO predictions (created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tuple(record.get(k) for k in ["created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","notes"]))
+    con.execute("INSERT INTO predictions (created_utc,market,slug,horizon,window_start,window_end,price_to_beat,reference_latest,closing_average,reference_side,reference_status,technical_score,technical_side,seconds_left,notes,engine_scores) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", tuple(record.get(k) for k in ["created_utc","market","slug","horizon","window_start","window_end","price_to_beat","reference_latest","closing_average","reference_side","reference_status","technical_score","technical_side","seconds_left","notes","engine_scores"]))
     con.commit(); con.close()
 
 def save_official_outcome(row_id,outcome):
@@ -255,6 +278,17 @@ def calibration_for_horizon(jdf, horizon):
 
 try:
     df,ex,sym=load_crypto(); s=score(df)
+    engine_analysis = analyze_engines(df)
+    st.subheader("Multi-engine market analysis")
+    st.caption("Eight exchange-OHLCV analysis engines. Scores describe signal direction/strength, not win probability or official settlement.")
+    e1, e2, e3 = st.columns(3)
+    e1.metric("Ensemble signal", engine_analysis["decision"], f"{engine_analysis['ensemble_score']:+.1f}/100")
+    e2.metric("Signal strength", f"{engine_analysis['signal_strength']:.1f}/100", "Heuristic · not probability")
+    e3.metric("Market regime", engine_analysis["volatility_regime"], f"ATR {engine_analysis['atr_pct']:.3f}%")
+    if engine_analysis["disagreement"]:
+        st.warning("Engine disagreement detected. Signal strength is reduced; consider standing aside.")
+    st.dataframe(pd.DataFrame(engine_analysis["engines"]), use_container_width=True, hide_index=True)
+    st.caption("Liquidity sweep is inferred from candle wicks only, not order-book liquidity. Volatility classifies the regime and does not vote on direction.")
     st.success(f"Crypto data connected: {ex.upper()} • {sym}")
     st.caption("Updated "+datetime.now(timezone.utc).strftime("%H:%M:%S UTC"))
     a,b,c=st.columns(3); a.metric("BTC proxy",f"${s['price']:,.2f}"); b.metric("RSI",f"{s['rsi']:.1f}"); c.metric("Volume / avg",f"{s['volume']:.2f}x")
@@ -275,7 +309,7 @@ try:
     tfig.add_trace(go.Scatter(x=ch.time,y=ch.ema21,name="EMA 21",mode="lines",line=dict(color="#45d6b0",width=1.4)))
     tfig.add_trace(go.Scatter(x=ch.time,y=ch.ema50,name="EMA 50",mode="lines",line=dict(color="#c49bff",width=1.4)))
     lo=float(ch.close.min()); hi=float(ch.close.max()); pad=max((hi-lo)*.18, float(ch.close.iloc[-1])*.0005)
-    tfig.update_layout(height=310,margin=dict(l=8,r=8,t=28,b=8),paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(13,20,36,.55)",font=dict(color="#d8e1f1"),hovermode="x unified",legend=dict(orientation="h",y=1.12),yaxis=dict(title="USD",tickformat="$,.0f",range=[lo-pad,hi+pad],gridcolor="rgba(148,163,184,.12)"),xaxis=dict(title="Time (UTC)",gridcolor="rgba(148,163,184,.12)"))
+    tfig.update_layout(height=310,margin=dict(l=8,r=8,t=28,b=8),paper_bgcolor=chart_bg,plot_bgcolor=plot_bg,font=dict(color=chart_text),hovermode="x unified",legend=dict(orientation="h",y=1.12),yaxis=dict(title="USD",tickformat="$,.0f",range=[lo-pad,hi+pad],gridcolor=grid_color),xaxis=dict(title="Time (UTC)",gridcolor="rgba(148,163,184,.12)"))
     st.subheader("BTC technical price chart · exchange proxy")
     st.caption("Separate from the BRTI reference monitor; exchange prices are not settlement data.")
     st.plotly_chart(tfig,use_container_width=True,config={"responsive":True,"displaylogo":False,"scrollZoom":True})
@@ -440,11 +474,11 @@ try:
                     ))
                     fig.update_layout(
                         height=360, margin=dict(l=8, r=8, t=36, b=8),
-                        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(13,20,36,0.55)",
-                        font=dict(color="#d8e1f1", family="DM Sans, sans-serif"),
+                        paper_bgcolor=chart_bg, plot_bgcolor=plot_bg,
+                        font=dict(color=chart_text, family="DM Sans, sans-serif"),
                         legend=dict(orientation="h", y=1.12, x=0),
                         hovermode="x unified", dragmode="pan",
-                        xaxis=dict(title="Time (UTC)", showgrid=True, gridcolor="rgba(148,163,184,.12)",
+                        xaxis=dict(title="Time (UTC)", showgrid=True, gridcolor=grid_color,
                                    rangeslider=dict(visible=False),
                                    rangeselector=dict(buttons=[
                                        dict(count=1, label="1m", step="minute", stepmode="backward"),
@@ -471,6 +505,7 @@ try:
                         "closing_average": closing_avg, "reference_side": reference_side,
                         "reference_status": reference_status,
                         "technical_score": s.get("settle") if "s" in globals() else None,
+                        "engine_scores": json.dumps(engine_analysis["scores"]) if "engine_analysis" in globals() else None,
                         "technical_side": ("UP" if s.get("settle",0)>=18 else "DOWN" if s.get("settle",0)<=-18 else "NEUTRAL") if "s" in globals() else "UNAVAILABLE",
                         "seconds_left": seconds_left,
                         "notes": "Reference feed is a 1-second proxy series, not verified official BRTI tick observations."
@@ -538,10 +573,35 @@ if not jdf.empty:
             st.success("Official outcome saved.")
             st.rerun()
     reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])]
+    reviewed=reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
     if not reviewed.empty:
         hits=(reviewed.reference_side==reviewed.official_outcome).sum()
         st.metric("Reference-indication historical hit rate",f"{hits/len(reviewed)*100:.1f}%",f"{len(reviewed)} reviewed")
         st.caption("Descriptive historical hit rate only. Repeated snapshots are collapsed to one latest record per contract; results can still be affected by selection bias and small samples.")
+        # Per-engine outcomes are calculated only from manually verified outcomes.
+        engine_results = {}
+        for _, saved in reviewed.iterrows():
+            try:
+                recorded = json.loads(saved.get("engine_scores") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                recorded = {}
+            for engine_name, raw_score in recorded.items():
+                if saved["official_outcome"] not in ("UP", "DOWN"):
+                    continue
+                predicted_side = "UP" if float(raw_score) >= 18 else "DOWN" if float(raw_score) <= -18 else None
+                if predicted_side is None:
+                    continue
+                stats = engine_results.setdefault(engine_name, {"correct": 0, "total": 0})
+                stats["total"] += 1
+                stats["correct"] += int(predicted_side == saved["official_outcome"])
+        if engine_results:
+            engine_perf = [{"Engine": name, "Correct": v["correct"], "Evaluated": v["total"],
+                            "Hit rate": f"{v['correct']/v['total']:.1%}"}
+                           for name, v in sorted(engine_results.items())]
+            st.subheader("Individual engine historical performance")
+            st.dataframe(pd.DataFrame(engine_perf), use_container_width=True, hide_index=True)
+            st.caption("Only saved engine scores with manually verified UP/DOWN outcomes are counted. Neutral engine scores are excluded; these are descriptive results, not calibrated probabilities.")
+
 else:
     st.info("No assessments recorded yet. Records become available when the selected contract and reference feed pass validation.")
 
