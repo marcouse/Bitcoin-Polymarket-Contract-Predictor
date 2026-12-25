@@ -30,6 +30,6 @@ jobs:
       - name: Commit observations
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/background_observations.jsonl
           git diff --cached --quiet || (git commit -m "Update BTC background observations" && git push)
