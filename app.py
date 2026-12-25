@@ -613,21 +613,29 @@ if not jdf.empty:
             save_official_outcome(row_id,outcome)
             st.success("Official outcome saved.")
             st.rerun()
-    reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])]
-    reviewed=reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
-    if not reviewed.empty:
-        hits=(reviewed.reference_side==reviewed.official_outcome).sum()
-        st.metric("Reference-indication historical hit rate",f"{hits/len(reviewed)*100:.1f}%",f"{len(reviewed)} reviewed")
+    reference_reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])].copy()
+    reference_reviewed=reference_reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
+    if not reference_reviewed.empty:
+        hits=(reference_reviewed.reference_side==reference_reviewed.official_outcome).sum()
+        st.metric("Reference-indication historical hit rate",f"{hits/len(reference_reviewed)*100:.1f}%",f"{len(reference_reviewed)} reviewed")
         st.caption("Descriptive historical hit rate only. Repeated snapshots are collapsed to one latest record per contract; results can still be affected by selection bias and small samples.")
+    else:
+        st.caption("Reference hit rate will appear after an eligible reference indication has a manually verified official outcome.")
+
+    # Engine evaluation uses all manually verified outcomes, independently
+    # of whether the reference-indication field was eligible for hit-rate review.
+    engine_reviewed=jdf[jdf.official_outcome.isin(["UP","DOWN"])].copy()
+    engine_reviewed=engine_reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
+    if not engine_reviewed.empty:
         # Evaluate each timeframe/engine separately by contract horizon.
         # Older flat snapshots are retained as legacy 1-minute observations.
         engine_results = {}
-        for _, saved in reviewed.iterrows():
+        for _, saved in engine_reviewed.iterrows():
             try:
                 recorded = json.loads(saved.get("engine_scores") or "{}")
             except (TypeError, json.JSONDecodeError):
                 recorded = {}
-            if not isinstance(recorded, dict) or saved["official_outcome"] not in ("UP", "DOWN"):
+            if not isinstance(recorded, dict):
                 continue
             if any(key in recorded for key in ("1m", "5m")):
                 layers = [(key, value) for key, value in recorded.items()
@@ -654,7 +662,6 @@ if not jdf.empty:
             st.subheader("Individual engine historical performance by horizon")
             st.dataframe(pd.DataFrame(engine_perf), use_container_width=True, hide_index=True)
             st.caption("Only saved engine scores with manually verified UP/DOWN outcomes are counted. Neutral scores are excluded. Older flat snapshots are labeled legacy 1m; all figures are descriptive, not probabilities.")
-
 else:
     st.info("No assessments recorded yet. Records become available when the selected contract and reference feed pass validation.")
 
