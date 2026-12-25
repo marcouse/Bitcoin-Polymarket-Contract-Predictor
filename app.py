@@ -455,6 +455,7 @@ try:
                 c1.metric("Live price vs. opening reference", f"{delta:+,.2f}", f"{pct:+.4f}%")
                 c2.metric("Time remaining", f"{max(0, seconds_left):.0f}s")
 
+                coverage = {"rows": [], "received": 0, "expected": 60, "missing_seconds": list(range(60)), "coverage_pct": 0.0}
                 if seconds_left is not None and 0 <= seconds_left <= 60:
                     reference_status = "closing_window_provisional"
                     # Closing window is the 60 seconds immediately before the contract end.
