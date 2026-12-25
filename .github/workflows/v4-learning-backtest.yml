@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       days:
-        description: "Days of Coinbase BTC-USD 1m history"
+        description: "Days of Coinbase BTC-USD 1m history (first half trains, second half forward-tests)"
         required: true
-        default: "30"
+        default: "60"
         type: string
   push:
     branches:
@@ -33,9 +33,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
       - name: Build validated chronological dataset
-        run: python walk_forward_backtest.py --days "${{ inputs.days || '30' }}" --output-dir backtest-results
+        run: python walk_forward_backtest.py --days "${{ inputs.days || '60' }}" --output-dir backtest-results
       - name: Run adaptive learning walk-forward evaluation
-        run: python learning_walk_forward.py --input backtest-results/predictions.csv --output-dir learning-results
+        run: python learning_walk_forward.py --input backtest-results/predictions.csv --output-dir learning-results --test-fraction 0.5
       - name: Upload research results
         uses: actions/upload-artifact@v4
         with:
