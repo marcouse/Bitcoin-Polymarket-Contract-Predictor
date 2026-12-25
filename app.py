@@ -174,6 +174,9 @@ def load_crypto():
             df=pd.DataFrame(candles,columns=["timestamp","open","high","low","close","volume"])
             if len(df)<280: raise RuntimeError("Insufficient 1-minute history for a confirmed 5-minute layer")
             if len(resample_ohlcv_5m(df)) < 55: raise RuntimeError("Insufficient complete 5-minute candles")
+            latest_age = datetime.now(timezone.utc).timestamp() - float(df["timestamp"].iloc[-1]) / 1000
+            if latest_age < -30 or latest_age > 180:
+                raise RuntimeError(f"Latest exchange candle is stale or future-dated ({latest_age:.0f}s age)")
             return df,eid,sym
         except Exception as e: errors.append(f"{eid}: {str(e)[:120]}")
     raise RuntimeError("All exchange sources failed: "+" | ".join(errors))
@@ -316,11 +319,12 @@ try:
         st.dataframe(pd.DataFrame(slow_analysis["engines"])[["Engine", "Score", "Signal"]].rename(columns={"Signal": "Direction"}),
                      use_container_width=True, hide_index=True)
     st.caption("The 5-minute layer is resampled from five complete 1-minute exchange candles; the current unfinished 5-minute interval is excluded. Liquidity sweep is a wick proxy, not order-book liquidity. Volatility is non-directional.")
-    st.success(f"Crypto data connected: {ex.upper()} • {sym}")
-    st.caption("Updated "+datetime.now(timezone.utc).strftime("%H:%M:%S UTC"))
+    latest_exchange_age = datetime.now(timezone.utc).timestamp() - float(df["timestamp"].iloc[-1]) / 1000
+    st.success(f"Exchange OHLCV connected: {ex.upper()} • {sym}")
+    st.caption(f"Latest 1-minute exchange candle age: {latest_exchange_age:.0f}s · Updated {datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}")
     a,b,c=st.columns(3); a.metric("BTC proxy",f"${s['price']:,.2f}"); b.metric("RSI",f"{s['rsi']:.1f}"); c.metric("Volume / avg",f"{s['volume']:.2f}x")
-    a,b=st.columns(2); a.metric("Scalp 30–90s",f"{s['scalp']:+.1f}/100","UP bias" if s["scalp"]>=18 else "DOWN bias" if s["scalp"]<=-18 else "Neutral")
-    b.metric("Technical trend score",f"{s['settle']:+.1f}/100","UP technical bias" if s["settle"]>=18 else "DOWN technical bias" if s["settle"]<=-18 else "Neutral")
+    a,b=st.columns(2); a.metric("Scalp heuristic (1m data)",f"{s['scalp']:+.1f}/100","UP bias" if s["scalp"]>=18 else "DOWN bias" if s["scalp"]<=-18 else "Neutral")
+    b.metric("Legacy technical score (1m)",f"{s['settle']:+.1f}/100","UP bias" if s["settle"]>=18 else "DOWN bias" if s["settle"]<=-18 else "Neutral")
     st.caption("Exchange indicators are context only. They do not determine the contract settlement direction and are not probabilities or trade instructions. No Polymarket order book or BBO is used.")
     x,y,z=st.columns(3)
     x.metric("5-minute momentum",f"{s['momentum_5m']:+.3f}%")
