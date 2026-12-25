@@ -38,7 +38,7 @@ jobs:
           os.makedirs("data", exist_ok=True)
           with open("data/scheduler_heartbeat.json", "w", encoding="utf-8") as handle:
               json.dump(heartbeat, handle, indent=2)
-              handle.write("\\n")
+              handle.write("\n")
           print(json.dumps(heartbeat, indent=2))
           PY
         env:
