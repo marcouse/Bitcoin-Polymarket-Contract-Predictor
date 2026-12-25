@@ -181,20 +181,22 @@ def score(df):
     """Transparent technical heuristic; deliberately not a probability."""
     c=df.close; e9=c.ewm(span=9,adjust=False).mean(); e21=c.ewm(span=21,adjust=False).mean(); e50=c.ewm(span=50,adjust=False).mean()
     d=c.diff(); g=d.clip(lower=0).ewm(alpha=1/14,adjust=False).mean(); l=(-d.clip(upper=0)).ewm(alpha=1/14,adjust=False).mean()
-    rsi=(100-100/(1+g/l.replace(0,np.nan))).fillna(50)
+    rsi=100-100/(1+g/l.replace(0,np.nan))
+    rsi=rsi.mask((l==0)&(g>0),100.0).fillna(50.0)
     macd=c.ewm(span=12,adjust=False).mean()-c.ewm(span=26,adjust=False).mean(); ms=macd.ewm(span=9,adjust=False).mean()
     tr=pd.concat([df.high-df.low,(df.high-df.close.shift()).abs(),(df.low-df.close.shift()).abs()],axis=1).max(axis=1)
     atr=tr.ewm(alpha=1/14,adjust=False).mean()
     va=df.volume.rolling(30).mean().iloc[-1]; vr=float(df.volume.iloc[-1]/va) if va and va>0 else 1.0
-    trend=(.5 if e9.iloc[-1]>e21.iloc[-1] else -.5)+(.5 if e21.iloc[-1]>e50.iloc[-1] else -.5)
+    trend=.5*float(np.sign(e9.iloc[-1]-e21.iloc[-1]))+.5*float(np.sign(e21.iloc[-1]-e50.iloc[-1]))
     momentum=float(np.clip((rsi.iloc[-1]-50)/15,-1,1))
     macd_signal=float(np.clip((macd-ms).iloc[-1]/max(float(atr.iloc[-1]),1e-9)*8,-1,1))
     vwap=(df.close*df.volume).tail(30).sum()/max(df.volume.tail(30).sum(),1e-9)
-    vwap_signal=1.0 if c.iloc[-1]>vwap else -1.0
+    vwap_signal=float(np.sign(c.iloc[-1]-vwap))
     candle_signal=float(np.sign(df.close.iloc[-1]-df.open.iloc[-1])*np.clip((vr-1)/2,0,1))
     hi=float(df.high.iloc[-21:-1].max()); lo=float(df.low.iloc[-21:-1].min())
-    pos=(float(c.iloc[-1])-lo)/max(hi-lo,1e-9)
-    structure=.7 if pos>.75 else -.7 if pos<.25 else float((pos-.5)*1.2)
+    span=hi-lo
+    pos=(float(c.iloc[-1])-lo)/span if span>1e-12 else .5
+    structure=(.7 if pos>.75 else -.7 if pos<.25 else float((pos-.5)*1.2)) if span>1e-12 else 0.0
     tech=100*(.27*trend+.22*momentum+.18*macd_signal+.13*vwap_signal+.08*candle_signal+.12*structure)
     scalp=float(np.clip(.55*tech+.45*100*candle_signal,-100,100))
     return {"price":float(c.iloc[-1]),"rsi":float(rsi.iloc[-1]),"volume":vr,"atr":float(atr.iloc[-1]),
