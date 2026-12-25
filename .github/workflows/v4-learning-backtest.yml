@@ -11,6 +11,7 @@ on:
   push:
     branches:
       - feature/v4-adaptive-learning
+      - feature/v4-online-forward-test
     paths:
       - "adaptive_learning.py"
       - "learning_walk_forward.py"
