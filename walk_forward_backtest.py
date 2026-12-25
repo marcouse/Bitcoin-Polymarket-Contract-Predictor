@@ -17,6 +17,7 @@ import pandas as pd
 
 from analysis_engines import analyze_multi_timeframe
 from market_context import analyze_market_context
+from adaptive_learning import extract_features
 
 CANDLE_MS = 60_000
 CONTRACT_MS = 300_000
@@ -122,6 +123,19 @@ def summarize(rows: pd.DataFrame, decision_column: str) -> dict:
     }
 
 
+def has_contiguous_history(history: pd.DataFrame, boundary_ms: int, count: int = 300) -> bool:
+    """Require exactly count consecutive completed minute bars before a boundary."""
+    expected = np.arange(boundary_ms - count * CANDLE_MS, boundary_ms, CANDLE_MS, dtype="int64")
+    actual = history["timestamp"].to_numpy(dtype="int64")
+    return len(actual) == count and np.array_equal(actual, expected)
+
+
+def has_complete_outcome_window(by_timestamp: pd.DataFrame, boundary_ms: int) -> bool:
+    """Require all five 1m candles in the five-minute outcome window."""
+    expected = range(boundary_ms, boundary_ms + CONTRACT_MS, CANDLE_MS)
+    return all(ts in by_timestamp.index for ts in expected)
+
+
 def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
     required = {"timestamp", "open", "high", "low", "close", "volume"}
     missing = required.difference(candles.columns)
@@ -134,30 +148,46 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
     data = data.dropna().drop_duplicates("timestamp", keep="last").sort_values("timestamp").reset_index(drop=True)
     if len(data) < 400:
         raise ValueError("At least 400 one-minute candles are required for warm-up and evaluation.")
-    if not np.isfinite(data[["open", "high", "low", "close", "volume"]].to_numpy()).all():
+    numeric = data[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)
+    if not np.isfinite(numeric).all():
         raise ValueError("Candle data contains non-finite values.")
+    if (data[["open", "high", "low", "close"]] <= 0).any().any() or (data["volume"] < 0).any():
+        raise ValueError("Candle prices must be positive and volume cannot be negative.")
+    if (data["high"] < data[["open", "close"]].max(axis=1)).any() or (data["low"] > data[["open", "close"]].min(axis=1)).any():
+        raise ValueError("Candle OHLC ranges are invalid.")
+    if (data["timestamp"] % CANDLE_MS != 0).any():
+        raise ValueError("Candle timestamps must align to exact UTC minute boundaries.")
     by_ts = data.set_index("timestamp")
     start = int(data["timestamp"].iloc[0])
     end = int(data["timestamp"].iloc[-1])
     first_boundary = ((start + HISTORY_LIMIT * CANDLE_MS + CONTRACT_MS - 1) // CONTRACT_MS) * CONTRACT_MS
     records = []
+    skipped_history_gap = 0
+    skipped_outcome_gap = 0
+    skipped_flat_outcome = 0
 
     for boundary in range(first_boundary, end - CONTRACT_MS + 1, CONTRACT_MS):
         # Information set: only fully closed candles strictly before boundary.
-        history = data[data["timestamp"] + CANDLE_MS <= boundary].tail(HISTORY_LIMIT)
+        history = data[data["timestamp"] + CANDLE_MS <= boundary].tail(HISTORY_LIMIT).tail(300)
         open_ts = boundary
         close_ts = boundary + CONTRACT_MS - CANDLE_MS
-        if len(history) < 300 or open_ts not in by_ts.index or close_ts not in by_ts.index:
+        if not has_contiguous_history(history, boundary, count=300):
+            skipped_history_gap += 1
+            continue
+        if not has_complete_outcome_window(by_ts, boundary):
+            skipped_outcome_gap += 1
             continue
         opening = float(by_ts.loc[open_ts, "open"])
         closing = float(by_ts.loc[close_ts, "close"])
         if opening == closing:
+            skipped_flat_outcome += 1
             continue
         outcome = "UP" if closing > opening else "DOWN"
         now = pd.to_datetime(boundary, unit="ms", utc=True)
         try:
             layers = analyze_multi_timeframe(history, now=now)
             context = analyze_market_context(history)
+            features = extract_features(history)
         except (ValueError, KeyError, IndexError):
             continue
         v2 = layers["combined"]["decision"]
@@ -174,6 +204,7 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
             "volatility_regime": context["volatility_regime"],
             "confirmation_mode": context["confirmation_mode"],
             "momentum_state": context["momentum_state"],
+            **features,
         })
 
     results = pd.DataFrame(records)
@@ -187,6 +218,15 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         "v2_baseline": summarize(results, "v2_decision"),
         "v3_confirmed": summarize(results, "v3_decision"),
         "v3_gate": "V2 direction must agree with V3 trend and momentum; V3 confirmation mode must be STANDARD.",
+        "data_quality": {
+            "input_candles": int(len(data)),
+            "evaluated_contracts": int(len(results)),
+            "skipped_history_gap": int(skipped_history_gap),
+            "skipped_outcome_gap": int(skipped_outcome_gap),
+            "skipped_flat_outcome": int(skipped_flat_outcome),
+            "history_policy": "Requires 300 consecutive complete 1m candles immediately before each contract boundary.",
+            "outcome_policy": "Requires all five 1m candles in the subsequent contract window; missing minutes are never interpolated.",
+        },
         "by_regime": {},
     }
     for regime, group in results.groupby("regime"):
