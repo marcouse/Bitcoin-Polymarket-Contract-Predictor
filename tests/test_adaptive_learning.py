@@ -35,8 +35,8 @@ class AdaptiveLearningTests(unittest.TestCase):
         y = np.array([0., 0., 1., 1.])
         model = AdaptiveLogisticModel(learning_rate=0.1, epochs=1000).fit(x, y)
         p = model.predict_proba(np.array([[-3.], [3.]]))
-        self.assertLess(p[0, 0], 0.2)
-        self.assertGreater(p[1, 0], 0.8)
+        self.assertLess(p[0, 1], 0.2)
+        self.assertGreater(p[1, 1], 0.8)
 
     def test_walk_forward_uses_only_prior_labels(self):
         rng = np.random.default_rng(3)
