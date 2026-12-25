@@ -141,11 +141,39 @@ def main():
     predictions["start_epoch"] = pd.to_datetime(
         predictions["boundary_utc"], utc=True
     ).astype("int64") // 1_000_000_000
-    predictions["start_epoch"] = predictions["start_epoch"].astype(int)
+    predictions["start_epoch"] = predictions["start_epoch"].astype("int64")
+    # Each five-minute contract must map to exactly one feature row. If an
+    # upstream CSV contains repeated timestamps, collapse only byte-for-byte
+    # equivalent rows; conflicting features/outcomes are an integrity error.
+    duplicate_mask = predictions.duplicated("start_epoch", keep=False)
+    duplicate_rows = int(duplicate_mask.sum())
+    if duplicate_rows:
+        compared = predictions.loc[duplicate_mask].drop(columns=["start_epoch"])
+        distinct_per_key = predictions.loc[duplicate_mask].groupby("start_epoch").nunique(dropna=False)
+        conflicting = distinct_per_key.index[(distinct_per_key > 1).any(axis=1)].tolist()
+        if conflicting:
+            examples = predictions[predictions["start_epoch"].isin(conflicting)][
+                ["start_epoch", "boundary_utc"]
+            ].head(10).to_dict("records")
+            raise RuntimeError(
+                "Conflicting prediction rows share a contract timestamp; refusing "
+                f"to guess which row is valid. Examples: {examples}"
+            )
+        predictions = predictions.drop_duplicates("start_epoch", keep="first").copy()
+        print(
+            f"Collapsed {duplicate_rows - len(predictions[predictions['start_epoch'].duplicated(keep=False)]):,} "
+            "exact duplicate prediction rows after validating identical fields.",
+            flush=True,
+        )
+    event_frame = pd.DataFrame(events.values())
+    if event_frame.empty:
+        raise RuntimeError("No resolved Polymarket BTC 5m events were returned for the requested window.")
+    if event_frame["start"].duplicated().any():
+        raise RuntimeError("Gamma returned multiple resolved markets for a contract start; refusing ambiguous join.")
     joined = predictions.merge(
-        pd.DataFrame(events.values()), left_on="start_epoch", right_on="start",
+        event_frame, left_on="start_epoch", right_on="start",
         how="inner", validate="one_to_one",
-    )
+    ).sort_values("start_epoch").reset_index(drop=True)
     if len(joined) < 1000:
         raise RuntimeError(
             f"Only {len(joined)} resolved Polymarket markets matched model rows; "
