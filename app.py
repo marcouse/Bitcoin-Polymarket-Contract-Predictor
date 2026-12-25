@@ -44,9 +44,10 @@ plot_bg = "#ffffff" if light_mode else "rgba(13,20,36,.55)"
 chart_text = "#302d27" if light_mode else "#d8e1f1"
 grid_color = "rgba(116,106,89,.18)" if light_mode else "rgba(148,163,184,.12)"
 
+st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-{theme_css}
+THEME_CSS_PLACEHOLDER
 .block-container { max-width:1180px; padding-top:1.8rem; padding-bottom:4rem; }
 h1 { font-size:2.25rem !important; font-weight:700 !important; }
 h2 { font-size:1.5rem !important; margin-top:1.2rem !important; }
@@ -58,9 +59,9 @@ h3 { font-size:1.12rem !important; }
 <div class="hero">
   <div class="hero-kicker">Market intelligence · Read-only</div>
   <div class="hero-title">₿ BTC Prediction Lab</div>
-  <div class="hero-sub">Technical momentum, volatility and Polymarket US BRTI reference monitoring — in one workspace.</div>
+  <div class="hero-sub">Multi-engine technical analysis and Polymarket US BRTI reference monitoring — in one workspace.</div>
 </div>
-""", unsafe_allow_html=True)
+""".replace("THEME_CSS_PLACEHOLDER", theme_css), unsafe_allow_html=True)
 st.caption("v2.0 • Multi-engine analysis, evidence-gated settlement monitoring and historical review.")
 st.info("The Polymarket US reference-price feed is displayed separately from exchange technical indicators. Exchange data are supporting signals only; the contract settles using its specified BRTI rules.")
 
