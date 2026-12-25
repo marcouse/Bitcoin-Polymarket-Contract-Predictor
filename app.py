@@ -571,6 +571,7 @@ if not jdf.empty:
             st.success("Official outcome saved.")
             st.rerun()
     reviewed=jdf[jdf.official_outcome.notna() & jdf.reference_side.isin(["UP","DOWN"])]
+    reviewed=reviewed.sort_values("created_utc").drop_duplicates(["slug","window_end"], keep="last")
     if not reviewed.empty:
         hits=(reviewed.reference_side==reviewed.official_outcome).sum()
         st.metric("Reference-indication historical hit rate",f"{hits/len(reviewed)*100:.1f}%",f"{len(reviewed)} reviewed")
