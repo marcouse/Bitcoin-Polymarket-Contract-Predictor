@@ -4,39 +4,56 @@ import ccxt, requests, pandas as pd, numpy as np
 import plotly.graph_objects as go
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime, timezone
+from analysis_engines import analyze_engines
 
 st.set_page_config(page_title="BTC Prediction Lab", page_icon="₿", layout="wide", initial_sidebar_state="collapsed")
 
-# Modern dark dashboard styling: responsive spacing, softer surfaces, clear hierarchy.
-st.markdown("""
+light_mode = st.sidebar.toggle("Light mode", value=True, key="light_mode")
+theme_css = """
+.stApp { background:linear-gradient(180deg,#f7f3ea,#f1ece2); color:#302d27; }
+h1,h2,h3 { color:#302d27 !important; } p,label,.stMarkdown { color:#403a31; }
+[data-testid="stMetric"] { background:#fffdf8; border:1px solid #d8cfbf; border-radius:16px; padding:16px; }
+[data-testid="stMetricLabel"],small,.stCaption,[data-testid="stCaptionContainer"] { color:#746a59 !important; }
+[data-testid="stMetricValue"] { color:#302d27 !important; }
+.stButton>button { background:#315f9b; color:white; border:1px solid #274d7e; border-radius:10px; }
+.stSelectbox [data-baseweb="select"]>div,.stTextInput input { background:#fffdf8; border-color:#d8cfbf; }
+[data-testid="stExpander"] { background:#fffdf8; border:1px solid #d8cfbf; border-radius:12px; }
+[data-testid="stDataFrame"] { border:1px solid #d8cfbf; border-radius:12px; }
+.hero { padding:24px 26px; border-radius:20px; background:linear-gradient(115deg,#e9e1d2,#fffdf8); border:1px solid #d8cfbf; margin-bottom:18px; }
+.hero-kicker { color:#315f9b; text-transform:uppercase; letter-spacing:.12em; font-size:.72rem; font-weight:700; }
+.hero-title { color:#302d27; font-family:'Space Grotesk',sans-serif; font-size:2rem; font-weight:700; }
+.hero-sub,.section-note { color:#746a59; } hr { border-color:#d8cfbf !important; }
+"""
+if light_mode else """
+.stApp { background:linear-gradient(180deg,#0b1020,#0d1424); color:#edf3ff; }
+h1,h2,h3 { color:#f3f6ff !important; } p,label,.stMarkdown { color:#d8e1f1; }
+[data-testid="stMetric"] { background:#131b2e; border:1px solid rgba(148,163,184,.16); border-radius:16px; padding:16px; }
+[data-testid="stMetricLabel"],small,.stCaption,[data-testid="stCaptionContainer"] { color:#9aa9c0 !important; }
+[data-testid="stMetricValue"] { color:#f4f7ff !important; }
+.stButton>button { background:#5478e8; color:white; border:1px solid #6c8df2; border-radius:10px; }
+.stSelectbox [data-baseweb="select"]>div,.stTextInput input { background:#151f33; border-color:rgba(148,163,184,.16); }
+[data-testid="stExpander"] { background:#121c2e; border:1px solid rgba(148,163,184,.16); border-radius:12px; }
+[data-testid="stDataFrame"] { border:1px solid rgba(148,163,184,.16); border-radius:12px; }
+.hero { padding:24px 26px; border-radius:20px; background:linear-gradient(115deg,#22355b,#13243a); border:1px solid rgba(124,156,255,.22); margin-bottom:18px; }
+.hero-kicker { color:#9eb5ff; text-transform:uppercase; letter-spacing:.12em; font-size:.72rem; font-weight:700; }
+.hero-title { color:#f6f8ff; font-family:'Space Grotesk',sans-serif; font-size:2rem; font-weight:700; }
+.hero-sub,.section-note { color:#b9c7dc; } hr { border-color:rgba(148,163,184,.16) !important; }
+"""
+chart_bg = "#fffdf8" if light_mode else "rgba(0,0,0,0)"
+plot_bg = "#ffffff" if light_mode else "rgba(13,20,36,.55)"
+chart_text = "#302d27" if light_mode else "#d8e1f1"
+grid_color = "rgba(116,106,89,.18)" if light_mode else "rgba(148,163,184,.12)"
+
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-:root { --bg:#0b1020; --panel:#131b2e; --panel2:#18243a; --line:rgba(148,163,184,.16); --muted:#9aa9c0; --text:#edf3ff; --accent:#7c9cff; --mint:#45d6b0; }
-.stApp { background: radial-gradient(ellipse at 12% 0%, rgba(54,85,160,.20), transparent 36%), linear-gradient(180deg,#0b1020 0%,#0d1424 55%,#0a1020 100%); color:var(--text); font-family:'DM Sans',sans-serif; }
-.block-container { max-width:1180px; padding-top:2.2rem; padding-bottom:4rem; }
-h1,h2,h3 { font-family:'Space Grotesk','DM Sans',sans-serif !important; letter-spacing:-.035em; color:#f3f6ff !important; }
-h1 { font-size:2.35rem !important; font-weight:700 !important; }
-h2 { font-size:1.55rem !important; margin-top:1.2rem !important; }
-h3 { font-size:1.15rem !important; }
-p, label, .stMarkdown { color:#d8e1f1; }
-small, .stCaption, [data-testid="stCaptionContainer"] { color:var(--muted) !important; }
-[data-testid="stMetric"] { background:linear-gradient(145deg,rgba(25,38,62,.96),rgba(17,27,45,.96)); border:1px solid var(--line); border-radius:18px; padding:17px 19px; min-height:112px; box-shadow:0 8px 24px rgba(0,0,0,.14); }
-[data-testid="stMetricLabel"] { color:#aab8cf !important; font-size:.88rem !important; }
-[data-testid="stMetricValue"] { color:#f4f7ff !important; font-family:'Space Grotesk',sans-serif; font-weight:600; }
-[data-testid="stMetricDelta"] { font-size:.82rem !important; }
-[data-testid="stAlert"] { border-radius:16px; border:1px solid var(--line); }
-.stButton>button { border-radius:12px; border:1px solid rgba(124,156,255,.35); background:linear-gradient(135deg,#5478e8,#6c8df2); color:white; font-weight:600; padding:.55rem 1rem; transition:all .18s ease; }
-.stButton>button:hover { border-color:#a8bcff; color:white; transform:translateY(-1px); box-shadow:0 8px 22px rgba(74,111,230,.24); }
-.stSelectbox [data-baseweb="select"]>div, .stTextInput input { background:#151f33; border-color:var(--line); border-radius:12px; }
-[data-testid="stExpander"] { border:1px solid var(--line); border-radius:14px; background:rgba(18,28,46,.55); }
-hr { border-color:var(--line) !important; }
-[data-testid="stDataFrame"] { border:1px solid var(--line); border-radius:14px; overflow:hidden; }
-.hero { padding:25px 27px; border-radius:22px; border:1px solid rgba(124,156,255,.22); background:linear-gradient(115deg,rgba(34,53,91,.92),rgba(19,31,52,.92) 60%,rgba(19,42,57,.9)); margin-bottom:18px; box-shadow:0 14px 36px rgba(0,0,0,.18); }
-.hero-kicker { color:#9eb5ff; text-transform:uppercase; letter-spacing:.13em; font-size:.72rem; font-weight:700; margin-bottom:8px; }
-.hero-title { color:#f6f8ff; font-family:'Space Grotesk',sans-serif; font-size:2rem; line-height:1.12; font-weight:700; letter-spacing:-.04em; }
-.hero-sub { color:#b9c7dc; margin-top:9px; font-size:.96rem; }
-.section-note { color:#9eacc2; font-size:.88rem; margin-top:-5px; margin-bottom:14px; }
-@media(max-width:700px){ .block-container{padding-left:1rem;padding-right:1rem;padding-top:1.2rem;} .hero{padding:20px;border-radius:18px;} .hero-title{font-size:1.65rem;} h1{font-size:1.85rem !important;} [data-testid="stMetric"]{padding:13px;min-height:100px;} }
+{theme_css}
+.block-container { max-width:1180px; padding-top:1.8rem; padding-bottom:4rem; }
+h1 { font-size:2.25rem !important; font-weight:700 !important; }
+h2 { font-size:1.5rem !important; margin-top:1.2rem !important; }
+h3 { font-size:1.12rem !important; }
+[data-testid="stMetric"] { min-height:105px; }
+.section-note { font-size:.88rem; margin-top:-5px; margin-bottom:14px; }
+@media(max-width:700px){ .block-container{padding-left:1rem;padding-right:1rem;padding-top:1rem;} .hero{padding:19px;border-radius:16px;} .hero-title{font-size:1.6rem;} h1{font-size:1.8rem !important;} [data-testid="stMetric"]{padding:12px;min-height:96px;} }
 </style>
 <div class="hero">
   <div class="hero-kicker">Market intelligence · Read-only</div>
@@ -44,7 +61,7 @@ hr { border-color:var(--line) !important; }
   <div class="hero-sub">Technical momentum, volatility and Polymarket US BRTI reference monitoring — in one workspace.</div>
 </div>
 """, unsafe_allow_html=True)
-st.caption("v1.3 • Evidence-gated signals, historical reliability and calibration review.")
+st.caption("v2.0 • Multi-engine analysis, evidence-gated settlement monitoring and historical review.")
 st.info("The Polymarket US reference-price feed is displayed separately from exchange technical indicators. Exchange data are supporting signals only; the contract settles using its specified BRTI rules.")
 
 BASE = "https://gateway.polymarket.us"
@@ -255,6 +272,17 @@ def calibration_for_horizon(jdf, horizon):
 
 try:
     df,ex,sym=load_crypto(); s=score(df)
+    engine_analysis = analyze_engines(df)
+    st.subheader("Multi-engine market analysis")
+    st.caption("Eight exchange-OHLCV analysis engines. Scores describe signal direction/strength, not win probability or official settlement.")
+    e1, e2, e3 = st.columns(3)
+    e1.metric("Ensemble signal", engine_analysis["decision"], f"{engine_analysis['ensemble_score']:+.1f}/100")
+    e2.metric("Signal strength", f"{engine_analysis['signal_strength']:.1f}/100", "Heuristic · not probability")
+    e3.metric("Market regime", engine_analysis["volatility_regime"], f"ATR {engine_analysis['atr_pct']:.3f}%")
+    if engine_analysis["disagreement"]:
+        st.warning("Engine disagreement detected. Signal strength is reduced; consider standing aside.")
+    st.dataframe(pd.DataFrame(engine_analysis["engines"]), use_container_width=True, hide_index=True)
+    st.caption("Liquidity sweep is inferred from candle wicks only, not order-book liquidity. Volatility classifies the regime and does not vote on direction.")
     st.success(f"Crypto data connected: {ex.upper()} • {sym}")
     st.caption("Updated "+datetime.now(timezone.utc).strftime("%H:%M:%S UTC"))
     a,b,c=st.columns(3); a.metric("BTC proxy",f"${s['price']:,.2f}"); b.metric("RSI",f"{s['rsi']:.1f}"); c.metric("Volume / avg",f"{s['volume']:.2f}x")
@@ -275,7 +303,7 @@ try:
     tfig.add_trace(go.Scatter(x=ch.time,y=ch.ema21,name="EMA 21",mode="lines",line=dict(color="#45d6b0",width=1.4)))
     tfig.add_trace(go.Scatter(x=ch.time,y=ch.ema50,name="EMA 50",mode="lines",line=dict(color="#c49bff",width=1.4)))
     lo=float(ch.close.min()); hi=float(ch.close.max()); pad=max((hi-lo)*.18, float(ch.close.iloc[-1])*.0005)
-    tfig.update_layout(height=310,margin=dict(l=8,r=8,t=28,b=8),paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(13,20,36,.55)",font=dict(color="#d8e1f1"),hovermode="x unified",legend=dict(orientation="h",y=1.12),yaxis=dict(title="USD",tickformat="$,.0f",range=[lo-pad,hi+pad],gridcolor="rgba(148,163,184,.12)"),xaxis=dict(title="Time (UTC)",gridcolor="rgba(148,163,184,.12)"))
+    tfig.update_layout(height=310,margin=dict(l=8,r=8,t=28,b=8),paper_bgcolor=chart_bg,plot_bgcolor=plot_bg,font=dict(color=chart_text),hovermode="x unified",legend=dict(orientation="h",y=1.12),yaxis=dict(title="USD",tickformat="$,.0f",range=[lo-pad,hi+pad],gridcolor=grid_color),xaxis=dict(title="Time (UTC)",gridcolor="rgba(148,163,184,.12)"))
     st.subheader("BTC technical price chart · exchange proxy")
     st.caption("Separate from the BRTI reference monitor; exchange prices are not settlement data.")
     st.plotly_chart(tfig,use_container_width=True,config={"responsive":True,"displaylogo":False,"scrollZoom":True})
@@ -440,11 +468,11 @@ try:
                     ))
                     fig.update_layout(
                         height=360, margin=dict(l=8, r=8, t=36, b=8),
-                        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(13,20,36,0.55)",
-                        font=dict(color="#d8e1f1", family="DM Sans, sans-serif"),
+                        paper_bgcolor=chart_bg, plot_bgcolor=plot_bg,
+                        font=dict(color=chart_text, family="DM Sans, sans-serif"),
                         legend=dict(orientation="h", y=1.12, x=0),
                         hovermode="x unified", dragmode="pan",
-                        xaxis=dict(title="Time (UTC)", showgrid=True, gridcolor="rgba(148,163,184,.12)",
+                        xaxis=dict(title="Time (UTC)", showgrid=True, gridcolor=grid_color,
                                    rangeslider=dict(visible=False),
                                    rangeselector=dict(buttons=[
                                        dict(count=1, label="1m", step="minute", stepmode="backward"),
