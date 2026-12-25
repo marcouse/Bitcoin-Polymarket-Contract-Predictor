@@ -1,7 +1,10 @@
 import unittest
 import pandas as pd
 
-from walk_forward_backtest import (\n    has_complete_outcome_window, has_contiguous_history,\n    v3_confirmation_gate, wilson_interval,\n)
+from walk_forward_backtest import (
+    has_complete_outcome_window, has_contiguous_history,
+    v3_confirmation_gate, wilson_interval,
+)
 
 
 class WalkForwardBacktestTests(unittest.TestCase):
