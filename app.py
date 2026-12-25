@@ -587,11 +587,10 @@ else:
 jdf=journal_rows()
 if not jdf.empty:
     st.subheader("Saved assessments")
-    journal_summary = jdf[["id", "created_utc", "horizon", "reference_side", "reference_status", "official_outcome"]].copy()
+    journal_summary = jdf[["id", "created_utc", "horizon", "official_outcome"]].copy()
     journal_summary["created_utc"] = journal_summary["created_utc"].map(fmt_time)
     journal_summary = journal_summary.rename(columns={
         "id": "ID", "created_utc": "Created (UTC)", "horizon": "Contract horizon",
-        "reference_side": "Reference indication", "reference_status": "Reference status",
         "official_outcome": "Official outcome"
     })
     st.dataframe(journal_summary, use_container_width=True, hide_index=True)
@@ -603,7 +602,8 @@ if not jdf.empty:
     pending=jdf[jdf.official_outcome.isna()]
     if not pending.empty:
         st.subheader("Review an officially settled contract")
-        row_id=st.selectbox("Select recorded assessment",pending.id.tolist(),format_func=lambda rid: f"#{rid} · {pending.loc[pending.id==rid,'market'].iloc[0]} · {pending.loc[pending.id==rid,'created_utc'].iloc[0]}")
+        row_id=st.selectbox("Select recorded assessment", pending.id.tolist(),
+                            format_func=lambda rid: f"#{rid} · {pending.loc[pending.id==rid,'market'].iloc[0]} · {fmt_time(pending.loc[pending.id==rid,'created_utc'].iloc[0])}")
         outcome=st.selectbox("Official Polymarket outcome",["UP","DOWN"],key="official_outcome_select")
         if st.button("Save official outcome"):
             save_official_outcome(row_id,outcome)
@@ -645,8 +645,7 @@ if not jdf.empty:
                     stats["correct"] += int(predicted_side == saved["official_outcome"])
         if engine_results:
             engine_perf = [{"Horizon": horizon, "Layer": timeframe, "Engine": name,
-                            "Correct / evaluated": f"{v['correct']} / {v['total']}",
-                            "Hit rate": f"{v['correct']/v['total']:.1%}"}
+                            "Correct / evaluated · hit rate": f"{v['correct']} / {v['total']} · {v['correct']/v['total']:.1%}"}
                            for (horizon, timeframe, name), v in sorted(engine_results.items())]
             st.subheader("Individual engine historical performance by horizon")
             st.dataframe(pd.DataFrame(engine_perf), use_container_width=True, hide_index=True)
