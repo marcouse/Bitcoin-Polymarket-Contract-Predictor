@@ -31,10 +31,14 @@ jobs:
         run: python background_collector.py
 
       - name: Import eligible proxy summaries into PostgreSQL journal
-        if: ${{ secrets.DATABASE_URL != '' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python ingest_proxy_archive.py
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            python ingest_proxy_archive.py
+          else
+            echo "DATABASE_URL GitHub Actions secret is not configured; PostgreSQL ingestion skipped."
+          fi
 
       - name: Commit proxy observations and collector state
         run: |
