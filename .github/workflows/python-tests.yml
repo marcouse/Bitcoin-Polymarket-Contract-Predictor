@@ -6,6 +6,7 @@ on:
       - main
       - feature/v3-market-context
       - feature/v4-adaptive-learning
+      - feature/v4-online-forward-test
   pull_request:
     branches:
       - main
