@@ -5,7 +5,7 @@ and not official Polymarket/BRTI settlement data. Volume is exchange-reported.
 """
 from __future__ import annotations
 
-import math
+import numpy as np
 import pandas as pd
 
 
@@ -17,17 +17,29 @@ def _side(score: float, threshold: float = 18.0) -> str:
     return "UP" if score >= threshold else "DOWN" if score <= -threshold else "NEUTRAL"
 
 
+def _compare(a: float, b: float) -> float:
+    """Return a neutral value for equal indicators instead of biasing down."""
+    return 1.0 if a > b else -1.0 if a < b else 0.0
+
+
 def analyze_engines(df: pd.DataFrame) -> dict:
     """Return engine scores (-100..100), notes, and a conservative ensemble."""
     required = {"open", "high", "low", "close", "volume"}
     missing = required.difference(df.columns)
     if missing:
         raise ValueError(f"Missing OHLCV columns: {', '.join(sorted(missing))}")
-    data = df[list(required)].astype(float).dropna()
+    data = df[["open", "high", "low", "close", "volume"]].astype(float).dropna()
     if len(data) < 55:
         raise ValueError("At least 55 valid OHLCV candles are required.")
-    if (data["close"] <= 0).any() or (data["volume"] < 0).any():
+    if not np.isfinite(data.to_numpy(dtype=float)).all():
+        raise ValueError("OHLCV values must be finite.")
+    price_columns = ["open", "high", "low", "close"]
+    if (data[price_columns] <= 0).any().any() or (data["volume"] < 0).any():
         raise ValueError("Prices must be positive and volume cannot be negative.")
+    candle_high = data[["open", "close"]].max(axis=1)
+    candle_low = data[["open", "close"]].min(axis=1)
+    if (data["high"] < candle_high).any() or (data["low"] > candle_low).any():
+        raise ValueError("Each candle must contain its open and close within its high/low range.")
 
     o, h, l, c, v = (data[k] for k in ("open", "high", "low", "close", "volume"))
     prev = c.shift(1)
@@ -38,7 +50,9 @@ def analyze_engines(df: pd.DataFrame) -> dict:
     gains = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
     losses = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
     rs = gains / losses.replace(0, float("nan"))
-    rsi = (100 - 100 / (1 + rs)).fillna(50)
+    rsi = 100 - 100 / (1 + rs)
+    # No losses with positive gains means RSI 100, not a neutral fallback.
+    rsi = rsi.mask((losses == 0) & (gains > 0), 100.0).fillna(50.0)
     macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
     macd_signal = macd.ewm(span=9, adjust=False).mean()
     tr = pd.concat([h-l, (h-prev).abs(), (l-prev).abs()], axis=1).max(axis=1)
@@ -46,8 +60,8 @@ def analyze_engines(df: pd.DataFrame) -> dict:
     last = -1
 
     # Trend: EMA alignment and recent EMA21 slope.
-    trend = 0.45 * (1 if ema9.iloc[last] > ema21.iloc[last] else -1)
-    trend += 0.35 * (1 if ema21.iloc[last] > ema50.iloc[last] else -1)
+    trend = 0.45 * _compare(float(ema9.iloc[last]), float(ema21.iloc[last]))
+    trend += 0.35 * _compare(float(ema21.iloc[last]), float(ema50.iloc[last]))
     slope = (ema21.iloc[-1] / ema21.iloc[-6] - 1) * 100 if ema21.iloc[-6] else 0
     trend += 0.20 * _clip(slope / 0.12)
 
@@ -66,16 +80,24 @@ def analyze_engines(df: pd.DataFrame) -> dict:
     # Volatility is a regime/quality engine; it intentionally contributes no direction.
     atr_pct = float(atr.iloc[-1] / c.iloc[-1] * 100)
     atr_series = (atr / c * 100).dropna().tail(120)
-    vol_rank = float((atr_series <= atr_pct).mean()) if len(atr_series) else 0.5
+    if len(atr_series):
+        # Mid-rank ties so a constant-volatility or flat series is not mislabeled HIGH.
+        vol_rank = float((atr_series < atr_pct).mean() + 0.5 * (atr_series == atr_pct).mean())
+    else:
+        vol_rank = 0.5
     volatility_regime = "HIGH" if vol_rank >= 0.80 else "LOW" if vol_rank <= 0.20 else "NORMAL"
 
     # Support/resistance: position in the preceding 20-candle range and breakout.
     prior_high = float(h.iloc[-21:-1].max())
     prior_low = float(l.iloc[-21:-1].min())
-    span = max(prior_high - prior_low, 1e-9)
-    range_pos = (float(c.iloc[-1]) - prior_low) / span
-    sr = 0.65 * _clip((range_pos - 0.5) * 2)
-    sr += 0.35 * (1 if c.iloc[-1] > prior_high else -1 if c.iloc[-1] < prior_low else 0)
+    raw_span = prior_high - prior_low
+    if raw_span <= 1e-12:
+        range_pos = 0.5
+        sr = 0.0
+    else:
+        range_pos = (float(c.iloc[-1]) - prior_low) / raw_span
+        sr = 0.65 * _clip((range_pos - 0.5) * 2)
+        sr += 0.35 * (1 if c.iloc[-1] > prior_high else -1 if c.iloc[-1] < prior_low else 0)
 
     # Reversal: extreme RSI plus rejection wick against the latest candle.
     candle_range = max(float(h.iloc[-1] - l.iloc[-1]), 1e-9)
