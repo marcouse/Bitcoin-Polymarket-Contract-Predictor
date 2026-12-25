@@ -1,0 +1,8 @@
+{
+  "event_name": "workflow_dispatch",
+  "run_id": "51825798974",
+  "run_number": "21",
+  "ref": "refs/heads/main",
+  "sha": "42ecf2dc18f7b5e088408057349ae6b7e6211866",
+  "recorded_utc": "2026-12-25T18:00:29.037946+00:00"
+}
