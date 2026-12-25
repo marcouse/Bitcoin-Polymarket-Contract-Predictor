@@ -1,5 +1,5 @@
 name: V4 adaptive learning backtest
-# Forward evaluation: first half trains; second half adapts only from matured prior outcomes.
+# Research-only: 240 days, sequential learning, then Polymarket-resolved simulation.
 
 on:
   workflow_dispatch:
@@ -7,24 +7,25 @@ on:
       days:
         description: "Days of Coinbase BTC-USD 1m history (first half trains, second half forward-tests)"
         required: true
-        default: "60"
+        default: "240"
         type: string
   push:
     branches:
       - feature/v4-adaptive-learning
       - feature/v4-online-forward-test
+      - feature/v4-polymarket-240d
     paths:
       - "adaptive_learning.py"
       - "learning_walk_forward.py"
       - "walk_forward_backtest.py"
-      - "adaptive_learning.py"
+      - "polymarket_forward_backtest.py"
       - "tests/**"
       - ".github/workflows/v4-learning-backtest.yml"
 
 jobs:
   research:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,15 +35,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Build validated chronological dataset
-        run: python walk_forward_backtest.py --days "${{ inputs.days || '60' }}" --output-dir backtest-results
-      - name: Run adaptive learning walk-forward evaluation
+      - name: Build validated chronological BTC feature dataset
+        run: python walk_forward_backtest.py --days "${{ inputs.days || '240' }}" --output-dir backtest-results
+      - name: Run Coinbase-proxy adaptive benchmark
         run: python learning_walk_forward.py --input backtest-results/predictions.csv --output-dir learning-results --test-fraction 0.5
+      - name: Run Polymarket-resolved adaptive forward simulation
+        run: python polymarket_forward_backtest.py --input backtest-results/predictions.csv --days "${{ inputs.days || '240' }}" --output-dir polymarket-results --test-fraction 0.5 --retrain-every 100 --threshold 0.55 --stake-usdc 10 --slippage-ticks 1
       - name: Upload research results
         uses: actions/upload-artifact@v4
         with:
-          name: v4-adaptive-learning-results
+          name: v4-polymarket-240d-results
           path: |
             backtest-results/
             learning-results/
+            polymarket-results/
           retention-days: 30
