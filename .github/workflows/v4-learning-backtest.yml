@@ -1,4 +1,5 @@
 name: V4 adaptive learning backtest
+# Forward evaluation: first half trains; second half adapts only from matured prior outcomes.
 
 on:
   workflow_dispatch:
