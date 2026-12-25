@@ -30,6 +30,12 @@ jobs:
           COLLECTOR_POLL_SECONDS: "5"
         run: python background_collector.py
 
+      - name: Import eligible proxy summaries into PostgreSQL journal
+        if: ${{ secrets.DATABASE_URL != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python ingest_proxy_archive.py
+
       - name: Commit proxy observations and collector state
         run: |
           git config user.name "github-actions[bot]"
