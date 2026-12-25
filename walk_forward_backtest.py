@@ -208,18 +208,28 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         raise ValueError("Candle OHLC ranges are invalid.")
     if (data["timestamp"] % CANDLE_MS != 0).any():
         raise ValueError("Candle timestamps must align to exact UTC minute boundaries.")
-    by_ts = data.set_index("timestamp")
-    start = int(data["timestamp"].iloc[0])
-    end = int(data["timestamp"].iloc[-1])
+    # A sorted timestamp index makes each 300-candle lookback a bounded slice.
+    # The previous boolean filter scanned all ~345k candles for every 5m row.
+    by_ts = data.set_index("timestamp").sort_index()
+    start = int(by_ts.index[0])
+    end = int(by_ts.index[-1])
     first_boundary = ((start + HISTORY_LIMIT * CANDLE_MS + CONTRACT_MS - 1) // CONTRACT_MS) * CONTRACT_MS
+    boundaries = range(first_boundary, end - CONTRACT_MS + 1, CONTRACT_MS)
+    total_boundaries = len(boundaries)
     records = []
     skipped_history_gap = 0
     skipped_outcome_gap = 0
     skipped_flat_outcome = 0
+    skipped_analysis_error = 0
+    loop_started = time.monotonic()
+    checkpoint_path = Path("backtest-results/predictions_checkpoint.csv")
 
-    for boundary in range(first_boundary, end - CONTRACT_MS + 1, CONTRACT_MS):
-        # Information set: only fully closed candles strictly before boundary.
-        history = data[data["timestamp"] + CANDLE_MS <= boundary].tail(HISTORY_LIMIT).tail(300)
+    for boundary_number, boundary in enumerate(boundaries, start=1):
+        # Information set: exactly the 300 fully closed candles immediately
+        # before the boundary. Sorted-index slicing is O(log N + 300), not O(N).
+        history = by_ts.loc[
+            boundary - 300 * CANDLE_MS : boundary - CANDLE_MS
+        ].reset_index()
         open_ts = boundary
         close_ts = boundary + CONTRACT_MS - CANDLE_MS
         if not has_contiguous_history(history, boundary, count=300):
@@ -228,8 +238,8 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         if not has_complete_outcome_window(by_ts, boundary):
             skipped_outcome_gap += 1
             continue
-        opening = float(by_ts.loc[open_ts, "open"])
-        closing = float(by_ts.loc[close_ts, "close"])
+        opening = float(by_ts.at[open_ts, "open"])
+        closing = float(by_ts.at[close_ts, "close"])
         if opening == closing:
             skipped_flat_outcome += 1
             continue
@@ -240,6 +250,7 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
             context = analyze_market_context(history)
             features = extract_features(history)
         except (ValueError, KeyError, IndexError):
+            skipped_analysis_error += 1
             continue
         v2 = layers["combined"]["decision"]
         v3 = v3_confirmation_gate(v2, context)
@@ -258,6 +269,30 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
             **features,
         })
 
+        if boundary_number % 500 == 0:
+            elapsed = time.monotonic() - loop_started
+            print(
+                f"Feature progress: {boundary_number:,}/{total_boundaries:,} "
+                f"boundaries; {len(records):,} evaluated; "
+                f"{elapsed:.1f}s elapsed.",
+                flush=True,
+            )
+        if len(records) and len(records) % 1000 == 0:
+            pd.DataFrame(records).to_csv(checkpoint_path, index=False)
+            print(
+                f"Saved feature checkpoint: {len(records):,} prediction rows.",
+                flush=True,
+            )
+
+    elapsed = time.monotonic() - loop_started
+    print(
+        f"Feature generation complete: {total_boundaries:,} boundaries; "
+        f"{len(records):,} evaluated; {elapsed:.1f}s elapsed; "
+        f"skipped gaps/flat/errors="
+        f"{skipped_history_gap:,}/{skipped_outcome_gap:,}/"
+        f"{skipped_flat_outcome:,}/{skipped_analysis_error:,}.",
+        flush=True,
+    )
     results = pd.DataFrame(records)
     if results.empty:
         raise ValueError("No eligible five-minute contracts could be evaluated.")
