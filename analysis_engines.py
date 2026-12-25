@@ -186,46 +186,48 @@ def analyze_engines(df: pd.DataFrame) -> dict:
 def resample_ohlcv_5m(df_1m: pd.DataFrame, now=None) -> pd.DataFrame:
     """Build complete, closed 5-minute candles from timestamped 1-minute OHLCV.
 
-    A bucket is retained only when all five 1-minute candles are present and
-    its close time is not later than now. This avoids scoring a developing bar.
+    Each bucket requires five distinct minute slots and must have closed by
+    now. Epoch-millisecond grouping avoids timezone/resample-version ambiguity.
     """
     required = {"timestamp", "open", "high", "low", "close", "volume"}
     missing = required.difference(df_1m.columns)
     if missing:
         raise ValueError(f"Missing timestamped OHLCV columns: {', '.join(sorted(missing))}")
     data = df_1m[list(required)].copy()
-    data["time"] = pd.to_datetime(data["timestamp"], unit="ms", utc=True, errors="coerce")
-    data = data.dropna(subset=["time"]).sort_values("time").drop_duplicates("time", keep="last")
+    data["timestamp"] = pd.to_numeric(data["timestamp"], errors="coerce")
+    data = data.dropna(subset=["timestamp"]).sort_values("timestamp")
     if data.empty:
         raise ValueError("No valid 1-minute timestamps are available.")
-    data["bucket_start"] = data["time"].dt.floor("5min")
-    bars = data.groupby("bucket_start", sort=True).agg(
+    data["minute_id"] = np.floor(data["timestamp"] / 60_000).astype("int64")
+    data = data.drop_duplicates("minute_id", keep="last")
+    data["bucket_id"] = data["minute_id"] // 5
+    bars = data.groupby("bucket_id", sort=True).agg(
         open=("open", "first"),
         high=("high", "max"),
         low=("low", "min"),
         close=("close", "last"),
         volume=("volume", "sum"),
-        minute_count=("close", "count"),
+        minute_count=("minute_id", "nunique"),
     )
     current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     if current_time.tzinfo is None:
         current_time = current_time.tz_localize("UTC")
     else:
         current_time = current_time.tz_convert("UTC")
-    bars = bars[(bars["minute_count"] == 5) &
-                ((bars.index + pd.Timedelta(minutes=5)) <= current_time)].copy()
+    now_ms = int(current_time.timestamp() * 1000)
+    bucket_end_ms = (bars.index.to_numpy(dtype="int64") + 1) * 300_000
+    bars = bars[(bars["minute_count"] == 5) & (bucket_end_ms <= now_ms)].copy()
     if bars.empty:
-        max_count = int(bars["minute_count"].max()) if len(bars) else 0
-        last_bucket = str(bars.index.max()) if len(bars) else "none"
+        max_count = int(data.groupby("bucket_id")["minute_id"].nunique().max())
+        last_bucket = int(data["bucket_id"].max())
         raise ValueError(
             f"No complete, closed 5-minute candles are available "
             f"(max minute count={max_count}, last bucket={last_bucket}, now={current_time})."
         )
-    bars["timestamp"] = (bars.index.astype("int64") // 10**6).astype("int64")
+    bars["timestamp"] = (bars.index.to_numpy(dtype="int64") * 300_000).astype("int64")
     return bars.reset_index(drop=True)[
         ["timestamp", "open", "high", "low", "close", "volume"]
     ]
-
 
 def combine_timeframe_results(fast: dict, slow: dict) -> dict:
     """Combine 1-minute and 5-minute engine outputs conservatively.
