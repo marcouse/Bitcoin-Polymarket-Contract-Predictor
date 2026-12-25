@@ -40,6 +40,16 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
     rows: list[list[float]] = []
     cursor = start
     page = pd.Timedelta(minutes=300)
+    total_pages = int(np.ceil((now - start) / page))
+    page_number = 0
+    started = time.monotonic()
+    output_path = Path(output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    print(
+        f"Coinbase fetch starting: {days} days, approximately {total_pages} pages "
+        f"of up to 300 candles each.",
+        flush=True,
+    )
     while cursor < now:
         page_end = min(cursor + page, now)
         params = {
@@ -47,15 +57,35 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
             "start": cursor.isoformat().replace("+00:00", "Z"),
             "end": page_end.isoformat().replace("+00:00", "Z"),
         }
-        response = session.get(
-            f"{base_url}/products/{product}/candles",
-            params=params,
-            timeout=30,
-        )
-        response.raise_for_status()
-        batch = response.json()
-        if not isinstance(batch, list):
-            raise RuntimeError(f"Unexpected Coinbase candle response: {batch!r}")
+        batch = None
+        for attempt in range(1, 6):
+            try:
+                response = session.get(
+                    f"{base_url}/products/{product}/candles",
+                    params=params,
+                    timeout=(10, 30),
+                )
+                response.raise_for_status()
+                batch = response.json()
+                if not isinstance(batch, list):
+                    raise RuntimeError(
+                        f"Unexpected Coinbase candle response: {batch!r}"
+                    )
+                break
+            except (requests.RequestException, ValueError) as exc:
+                if attempt == 5:
+                    raise RuntimeError(
+                        f"Coinbase candle page {page_number + 1}/{total_pages} "
+                        f"failed after {attempt} attempts: {exc}"
+                    ) from exc
+                delay = min(2 ** (attempt - 1), 16)
+                print(
+                    f"Coinbase page {page_number + 1}/{total_pages} failed "
+                    f"(attempt {attempt}/5): {exc}; retrying in {delay}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+
         # Coinbase rows: [time, low, high, open, close, volume].
         for candle in batch:
             if len(candle) != 6:
@@ -66,7 +96,23 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
                 float(low), float(closing), float(volume),
             ])
         cursor = page_end
+        page_number += 1
+
+        # Persist a recoverable checkpoint every 25 pages (~5 days).
+        if page_number % 25 == 0:
+            checkpoint = pd.DataFrame(
+                rows,
+                columns=["timestamp", "open", "high", "low", "close", "volume"],
+            ).drop_duplicates("timestamp", keep="last").sort_values("timestamp")
+            checkpoint.to_csv(output_path, index=False)
+            elapsed = time.monotonic() - started
+            print(
+                f"Coinbase progress: {page_number}/{total_pages} pages; "
+                f"{len(checkpoint):,} unique candles; {elapsed:.1f}s elapsed.",
+                flush=True,
+            )
         time.sleep(0.12)
+
     if not rows:
         raise RuntimeError("Coinbase returned no BTC-USD historical candles.")
     frame = pd.DataFrame(
@@ -75,8 +121,13 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
     frame = frame.drop_duplicates("timestamp", keep="last").sort_values("timestamp")
     frame = frame[frame["timestamp"] + CANDLE_MS <= int(now.timestamp() * 1000)]
     frame = frame.reset_index(drop=True)
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
-    frame.to_csv(output, index=False)
+    frame.to_csv(output_path, index=False)
+    elapsed = time.monotonic() - started
+    print(
+        f"Coinbase fetch complete: {page_number}/{total_pages} pages; "
+        f"{len(frame):,} unique candles; {elapsed:.1f}s elapsed.",
+        flush=True,
+    )
     return frame
 
 
