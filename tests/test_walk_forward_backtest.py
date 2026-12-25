@@ -1,6 +1,7 @@
 import unittest
+import pandas as pd
 
-from walk_forward_backtest import v3_confirmation_gate, wilson_interval
+from walk_forward_backtest import (\n    has_complete_outcome_window, has_contiguous_history,\n    v3_confirmation_gate, wilson_interval,\n)
 
 
 class WalkForwardBacktestTests(unittest.TestCase):
@@ -41,6 +42,23 @@ class WalkForwardBacktestTests(unittest.TestCase):
         low, high = wilson_interval(0, 0)
         self.assertNotEqual(low, low)
         self.assertNotEqual(high, high)
+
+    def test_contiguous_history_requires_every_minute(self):
+        import numpy as np
+        from walk_forward_backtest import CANDLE_MS
+        boundary = 2_000_000_000_000
+        good = pd.DataFrame({"timestamp": np.arange(boundary - 300 * CANDLE_MS, boundary, CANDLE_MS)})
+        self.assertTrue(has_contiguous_history(good, boundary))
+        gap = good.drop(index=100)
+        self.assertFalse(has_contiguous_history(gap, boundary))
+
+    def test_outcome_window_requires_all_five_minutes(self):
+        from walk_forward_backtest import CANDLE_MS
+        boundary = 2_000_000_000_000
+        full = pd.DataFrame(index=range(boundary, boundary + 300_000, CANDLE_MS))
+        self.assertTrue(has_complete_outcome_window(full, boundary))
+        missing = full.drop(index=boundary + 120_000)
+        self.assertFalse(has_complete_outcome_window(missing, boundary))
 
 
 if __name__ == "__main__":
