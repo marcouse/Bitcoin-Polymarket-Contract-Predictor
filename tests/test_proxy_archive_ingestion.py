@@ -37,7 +37,7 @@ class ProxyArchiveIngestionTests(unittest.TestCase):
         return item
 
     def write(self, items):
-        self.path.write_text("\\n".join(json.dumps(x) for x in items) + "\\n", encoding="utf-8")
+        self.path.write_text("\n".join(json.dumps(x) for x in items) + "\n", encoding="utf-8")
 
     def test_imports_one_eligible_contract_and_is_idempotent(self):
         self.write([self.snapshot(), self.snapshot(observed_utc="2026-12-25T10:06:05+00:00")])
