@@ -19,11 +19,13 @@ def main() -> None:
     parser.add_argument("--min-train", type=int, default=500)
     parser.add_argument("--retrain-every", type=int, default=100)
     parser.add_argument("--threshold", type=float, default=0.55)
+    parser.add_argument("--test-fraction", type=float, default=0.5)
     args = parser.parse_args()
     rows = pd.read_csv(args.input)
     report, scored = run_walk_forward_learning(
         rows, min_train=args.min_train,
         retrain_every=args.retrain_every, threshold=args.threshold,
+        test_fraction=args.test_fraction,
     )
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
