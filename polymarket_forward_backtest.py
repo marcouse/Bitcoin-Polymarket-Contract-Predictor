@@ -126,29 +126,60 @@ def utc_epoch_seconds(values: pd.Series) -> pd.Series:
     return parsed.dt.as_unit("s").astype("int64")
 
 
-def first_entry_price(token_id: str, start: int, session: requests.Session):
-    # Data API v2 replaced the retired CLOB /prices-history route.
-    # Its contract uses token_id/start/end/bucket_seconds and wraps points in data.
-    params = {
-        "token_id": str(token_id),
-        "start": int(start),
-        "end": int(start + ONE_MIN + 1),
-        "bucket_seconds": ONE_MIN,
-    }
-    response = session.get(
-        f"{DATA_API}/v2/prices-history", params=params, timeout=20,
-    )
-    response.raise_for_status()
-    payload = response.json()
-    history = payload.get("data", []) if isinstance(payload, dict) else []
-    candidates = [
-        (int(point["timestamp"]), float(point["price"]))
-        for point in history
-        if isinstance(point, dict)
-        and start <= int(point.get("timestamp", -1)) <= start + ONE_MIN
-        and 0 < float(point.get("price", 0)) < 1
-    ]
-    return (min(candidates)[1] if candidates else None), len(history), response.status_code
+def first_entry_price(condition_id: str, token_id: str, start: int, session: requests.Session):
+    """Return the first actual token trade in the opening minute, if one exists.
+
+    Price-history buckets are resolution/retention limited and are not suitable
+    for reconstructing a precise five-minute market entry. The v2 trades feed
+    exposes timestamped trade prints for a condition; page newest-first until
+    the scan passes the opening minute, then choose the earliest matching token
+    print. This is still a historical trade-print proxy, not a guaranteed fill.
+    """
+    cursor = None
+    seen_cursors: set[str] = set()
+    candidates = []
+    rows_seen = 0
+    last_status = None
+    while True:
+        params = {"condition": str(condition_id), "limit": 1000}
+        if cursor:
+            params["cursor"] = cursor
+        response = session.get(
+            f"{DATA_API}/v2/trades", params=params, timeout=20,
+        )
+        response.raise_for_status()
+        last_status = response.status_code
+        payload = response.json()
+        rows = payload.get("data", []) if isinstance(payload, dict) else []
+        if not isinstance(rows, list):
+            raise ValueError("Unexpected Data API v2 trades response envelope.")
+        rows_seen += len(rows)
+        oldest_timestamp = None
+        for trade in rows:
+            if not isinstance(trade, dict):
+                continue
+            timestamp = int(trade.get("timestamp", -1))
+            oldest_timestamp = timestamp if oldest_timestamp is None else min(oldest_timestamp, timestamp)
+            if (
+                str(trade.get("token_id", "")) == str(token_id)
+                and start <= timestamp <= start + ONE_MIN
+            ):
+                price = float(trade.get("price", 0))
+                if 0 < price < 1:
+                    candidates.append((timestamp, price))
+        # Feed is newest-first. Once this page reaches before the target
+        # window, no later page can contain an earlier eligible trade.
+        if oldest_timestamp is not None and oldest_timestamp < start:
+            break
+        pagination = payload.get("pagination", {}) if isinstance(payload, dict) else {}
+        next_cursor = pagination.get("next_cursor") if isinstance(pagination, dict) else None
+        if not next_cursor:
+            break
+        if not isinstance(next_cursor, str) or next_cursor in seen_cursors:
+            raise ValueError("Data API v2 trades returned an invalid or repeated cursor.")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    return (min(candidates)[1] if candidates else None), rows_seen, last_status
 
 
 def main():
@@ -242,8 +273,8 @@ def main():
     diagnostic_samples = 0
     candidate_count = int(scored["decision"].isin(["UP", "DOWN"]).sum())
     print(
-        f"Pricing {candidate_count} candidate trades against Polymarket Data API v2 history "
-        "using a 60-second window from each market start...",
+        f"Pricing {candidate_count} candidate trades from timestamped Polymarket Data API v2 trade prints "
+        "using the first eligible trade in each market's opening 60 seconds...",
         flush=True,
     )
     for row in scored.itertuples(index=False):
@@ -252,7 +283,7 @@ def main():
         token = row.up_token if row.decision == "UP" else row.down_token
         try:
             observed, point_count, status_code = first_entry_price(
-                token, int(row.start_epoch), session
+                str(row.condition_id), token, int(row.start_epoch), session
             )
             history_points += point_count
             if observed is None:
@@ -315,7 +346,7 @@ def main():
         })
         if len(trades) % 250 == 0:
             print(f"Priced {len(trades)} candidate trades...", flush=True)
-        time.sleep(0.025)
+        time.sleep(0.04)
 
     trade_frame = pd.DataFrame(trades)
     print(
@@ -336,7 +367,7 @@ def main():
     net = float(trade_frame["net_pnl_usdc"].sum())
     report = {
         "market_series": SERIES,
-        "market_data_source": "Polymarket Gamma resolved events + Data API v2 token price history",
+        "market_data_source": "Polymarket Gamma resolved events + Data API v2 timestamped trade prints",
         "settlement_source": "Resolved Polymarket Up/Down outcome prices",
         "training": learning_report,
         "matched_resolved_markets": int(len(joined)),
@@ -345,7 +376,7 @@ def main():
         "skipped_missing_entry_price_or_constraints": int(skipped_no_price),
         "stake_usdc_per_trade": args.stake_usdc,
         "slippage_ticks": args.slippage_ticks,
-        "execution_assumption": "First Data API v2 price-history observation in first 60 seconds after market start plus adverse tick buffer; not historical ask/order-book depth and not a guaranteed fill.",
+        "execution_assumption": "First actual Data API v2 trade print for the selected token in the first 60 seconds after market start, plus adverse tick buffer; trade prints are not historical ask/order-book depth and do not guarantee a fill.",
         "fee_assumption": "Per-market Gamma feeSchedule rate/exponent where present; taker fee formula shares * rate * p * (1-p)^exponent; feesEnabled false means zero.",
         "trades_won": int(trade_frame["won"].sum()),
         "trade_win_rate_pct": round(float(trade_frame["won"].mean() * 100), 2),
