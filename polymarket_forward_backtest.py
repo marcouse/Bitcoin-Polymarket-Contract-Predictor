@@ -162,6 +162,7 @@ def first_entry_price(condition_id: str, token_id: str, start: int, session: req
             oldest_timestamp = timestamp if oldest_timestamp is None else min(oldest_timestamp, timestamp)
             if (
                 str(trade.get("token_id", "")) == str(token_id)
+                and str(trade.get("side", "")).upper() == "BUY"
                 and start <= timestamp <= start + ONE_MIN
             ):
                 price = float(trade.get("price", 0))
