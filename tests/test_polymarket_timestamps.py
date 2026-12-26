@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 
-from polymarket_forward_backtest import fetch_closed_events, utc_epoch_seconds
+from polymarket_forward_backtest import fetch_closed_events, first_entry_price, utc_epoch_seconds
 
 
 class PolymarketTimestampTests(unittest.TestCase):
@@ -93,6 +93,48 @@ class PolymarketTimestampTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "repeated next_cursor"):
             fetch_closed_events(240, session)
         self.assertEqual(session.get.call_count, 2)
+
+    def test_entry_price_uses_data_api_v2_contract_and_envelope(self):
+        session = Mock()
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            "data": [
+                {"timestamp": 1777559105, "price": 0.42, "resolution_seconds": 60},
+                {"timestamp": 1777559120, "price": 0.44, "resolution_seconds": 60},
+            ],
+            "pagination": {"has_more": False, "next_cursor": None},
+        }
+        session.get.return_value = response
+
+        price, point_count, status = first_entry_price(
+            "token-123", 1777559100, session
+        )
+
+        self.assertEqual(price, 0.42)
+        self.assertEqual(point_count, 2)
+        self.assertEqual(status, 200)
+        args = session.get.call_args
+        self.assertEqual(args.args[0], "https://data-api.polymarket.com/v2/prices-history")
+        self.assertEqual(args.kwargs["params"], {
+            "token_id": "token-123",
+            "start": 1777559100,
+            "end": 1777559161,
+            "bucket_seconds": 60,
+        })
+
+    def test_entry_price_handles_empty_v2_data_envelope(self):
+        session = Mock()
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {"data": [], "pagination": {"has_more": False}}
+        session.get.return_value = response
+
+        price, point_count, status = first_entry_price("token-123", 1777559100, session)
+
+        self.assertIsNone(price)
+        self.assertEqual(point_count, 0)
+        self.assertEqual(status, 200)
 
     def test_non_utc_offsets_normalize_to_same_epoch(self):
         boundaries = pd.Series([
