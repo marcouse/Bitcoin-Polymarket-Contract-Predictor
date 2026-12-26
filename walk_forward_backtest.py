@@ -18,6 +18,7 @@ import pandas as pd
 from analysis_engines import analyze_multi_timeframe
 from market_context import analyze_market_context
 from adaptive_learning import extract_features
+from v5_features import extract_v5_features
 
 CANDLE_MS = 60_000
 CONTRACT_MS = 300_000
@@ -267,7 +268,7 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         try:
             layers = analyze_multi_timeframe(history, now=now)
             context = analyze_market_context(history)
-            features = extract_features(history)
+            features = {**extract_features(history), **extract_v5_features(history)}
         except (ValueError, KeyError, IndexError):
             skipped_analysis_error += 1
             continue
