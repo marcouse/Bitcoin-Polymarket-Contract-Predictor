@@ -25,7 +25,11 @@ class PolymarketTimestampTests(unittest.TestCase):
         self.assertEqual(epochs.nunique(), 3)
 
     def test_event_fetch_uses_keyset_cursor_across_pages(self):
-        starts = pd.date_range("2026-04-30T14:25:00Z", periods=205, freq="5min")
+        starts = pd.date_range(
+            pd.Timestamp.now(tz="UTC").floor("5min") - pd.Timedelta(days=30),
+            periods=205,
+            freq="5min",
+        )
         events = []
         for i, start in enumerate(starts):
             events.append({
