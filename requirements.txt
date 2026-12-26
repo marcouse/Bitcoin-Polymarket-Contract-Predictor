@@ -7,3 +7,4 @@ plotly>=5.18
 streamlit-autorefresh>=1.0.1
 SQLAlchemy>=2.0
 psycopg[binary]>=3.2
+scikit-learn>=1.5,<2
