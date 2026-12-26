@@ -37,27 +37,30 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
     now = int(pd.Timestamp.now(tz="UTC").timestamp())
     cutoff = now - days * 86400
     by_start: dict[int, dict] = {}
-    # Gamma's events list may clamp page sizes below the requested maximum.
-    # Use a conservative page size and advance until a genuinely short page;
-    # otherwise a 100-row server cap can silently truncate a 240-day scan.
+    # Gamma's legacy offset endpoint rejects deep offsets (422). Use its
+    # documented keyset endpoint and pass next_cursor back as after_cursor.
     page_size = 100
-    offset = 0
+    after_cursor = None
+    seen_cursors: set[str] = set()
     pages_fetched = 0
     raw_events = 0
     while True:
+        params = {
+            "series_slug": SERIES, "closed": "true",
+            "limit": page_size, "order": "endDate", "ascending": "false",
+        }
+        if after_cursor:
+            params["after_cursor"] = after_cursor
         response = session.get(
-            f"{GAMMA}/events",
-            params={
-                "series_slug": SERIES, "closed": "true",
-                "limit": page_size, "offset": offset,
-                "order": "endDate", "ascending": "false",
-            },
+            f"{GAMMA}/events/keyset",
+            params=params,
             timeout=30,
         )
         response.raise_for_status()
-        batch = response.json()
-        if not isinstance(batch, list):
-            raise RuntimeError("Unexpected Gamma events response.")
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
+            raise RuntimeError("Unexpected Gamma keyset events response.")
+        batch = payload["events"]
         if not batch:
             break
         pages_fetched += 1
@@ -98,9 +101,13 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
                 "tick_size": float(market.get("orderPriceMinTickSize") or 0.01),
                 "condition_id": market.get("conditionId"),
             }
-        if len(batch) < page_size:
+        next_cursor = payload.get("next_cursor")
+        if not next_cursor:
             break
-        offset += len(batch)
+        if not isinstance(next_cursor, str) or next_cursor in seen_cursors:
+            raise RuntimeError("Gamma keyset pagination returned an invalid or repeated next_cursor.")
+        seen_cursors.add(next_cursor)
+        after_cursor = next_cursor
         time.sleep(0.08)
     print(
         f"Polymarket event scan complete: {pages_fetched} pages; "
