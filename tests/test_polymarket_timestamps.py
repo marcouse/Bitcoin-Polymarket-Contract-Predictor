@@ -107,6 +107,7 @@ class PolymarketTimestampTests(unittest.TestCase):
                 {"timestamp": 1777559120, "price": 0.44, "token_id": "token-123", "side": "BUY"},
                 {"timestamp": 1777559105, "price": 0.42, "token_id": "token-123", "side": "BUY"},
                 {"timestamp": 1777559102, "price": 0.31, "token_id": "other-token", "side": "BUY"},
+                {"timestamp": 1777559103, "price": 0.20, "token_id": "token-123", "side": "SELL"},
             ],
             "pagination": {"has_more": False, "next_cursor": None},
         }
@@ -117,7 +118,7 @@ class PolymarketTimestampTests(unittest.TestCase):
         )
 
         self.assertEqual(price, 0.42)
-        self.assertEqual(row_count, 3)
+        self.assertEqual(row_count, 4)
         self.assertEqual(status, 200)
         args = session.get.call_args
         self.assertEqual(args.args[0], "https://data-api.polymarket.com/v2/trades")
