@@ -5,6 +5,7 @@ import plotly.graph_objects as go
 from streamlit_autorefresh import st_autorefresh
 from datetime import datetime, timezone
 from analysis_engines import analyze_multi_timeframe, resample_ohlcv_5m
+from market_context import analyze_market_context
 
 st.set_page_config(page_title="BTC Prediction Lab", page_icon="₿", layout="wide", initial_sidebar_state="collapsed")
 
@@ -289,7 +290,25 @@ try:
     fast_analysis = timeframe_analysis["1m"]
     slow_analysis = timeframe_analysis["5m"]
     engine_analysis = timeframe_analysis["combined"]
+    market_context = analyze_market_context(df)
     st.subheader("Multi-timeframe market analysis")
+    with st.expander("V3 market regime & momentum context", expanded=True):
+        mc1, mc2, mc3 = st.columns(3)
+        mc1.metric("Market regime", market_context["regime"])
+        mc2.metric("Volatility regime", market_context["volatility_regime"])
+        mc3.metric("Confirmation mode", market_context["confirmation_mode"])
+        mc4, mc5, mc6 = st.columns(3)
+        mc4.metric("Momentum state", market_context["momentum_state"])
+        mc5.metric("1-candle velocity", f'{market_context["roc_1_candle_bps"]:+.2f} bps')
+        mc6.metric("Momentum acceleration", f'{market_context["momentum_acceleration_bps"]:+.2f} bps')
+        st.caption(
+            f'Trend alignment: {market_context["trend_alignment"]} · '
+            f'EMA21 slope over 5 candles: {market_context["ema21_slope_pct_5"]:+.4f}% · '
+            f'20-candle efficiency: {market_context["efficiency_ratio_20"]:.2f} · '
+            f'ATR percentile: {market_context["volatility_percentile"]:.0%}. '
+            "This context is descriptive, not a probability or an independent trade signal. "
+            "It does not change the existing UP/DOWN/NO TRADE decision."
+        )
     st.caption("The 1-minute layer uses the latest exchange candles and can change while the current minute is forming. The 5-minute layer uses only completed bars built from five 1-minute candles. Both are exchange proxies, not BRTI settlement data.")
     e1, e2, e3 = st.columns(3)
     e1.metric("Combined decision", engine_analysis["decision"], f"Direction score {engine_analysis['ensemble_score']:+.1f}/100")
@@ -536,7 +555,7 @@ try:
                         "closing_average": closing_avg, "reference_side": reference_side,
                         "reference_status": reference_status,
                         "technical_score": engine_analysis.get("ensemble_score") if "engine_analysis" in globals() else None,
-                        "engine_scores": json.dumps({"1m": fast_analysis["scores"], "5m": slow_analysis["scores"], "combined": {"ensemble_score": engine_analysis["ensemble_score"], "decision": engine_analysis["decision"]}}) if "engine_analysis" in globals() else None,
+                        "engine_scores": json.dumps({"1m": fast_analysis["scores"], "5m": slow_analysis["scores"], "combined": {"ensemble_score": engine_analysis["ensemble_score"], "decision": engine_analysis["decision"]}, "market_context": market_context}) if "engine_analysis" in globals() else None,
                         "technical_side": engine_analysis.get("decision", "UNAVAILABLE") if "engine_analysis" in globals() else "UNAVAILABLE",
                         "seconds_left": seconds_left,
                         "notes": f"1-second proxy series, not official BRTI ticks. Closing-window coverage: {coverage['received']}/{coverage['expected']} unique seconds ({coverage['coverage_pct']:.1f}%). Missing seconds were not interpolated."
