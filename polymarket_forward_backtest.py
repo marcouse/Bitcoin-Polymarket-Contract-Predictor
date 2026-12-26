@@ -200,6 +200,9 @@ def main():
         raise RuntimeError("No resolved Polymarket BTC 5m events were returned for the requested window.")
     if event_frame["start"].duplicated().any():
         raise RuntimeError("Gamma returned multiple resolved markets for a contract start; refusing ambiguous join.")
+    # Keep exchange-proxy labels separate from the authoritative resolved
+    # Polymarket settlement label to avoid pandas' ambiguous outcome_x/y names.
+    event_frame = event_frame.rename(columns={"outcome": "market_outcome"})
     joined = predictions.merge(
         event_frame, left_on="start_epoch", right_on="start",
         how="inner", validate="one_to_one",
@@ -213,7 +216,7 @@ def main():
     # Replace exchange-proxy labels with the actual resolved Polymarket outcome
     # before fitting, so adaptive updates learn the target being traded.
     learning_rows = joined.copy()
-    learning_rows["outcome"] = learning_rows["outcome_y"] if "outcome_y" in learning_rows else learning_rows["outcome"]
+    learning_rows["outcome"] = learning_rows["market_outcome"]
     learning_report, scored = run_walk_forward_learning(
         learning_rows, retrain_every=args.retrain_every,
         threshold=args.threshold, test_fraction=args.test_fraction,
@@ -221,7 +224,7 @@ def main():
     scored = scored.merge(
         joined[["start_epoch", "up_token", "down_token", "fee_rate",
                 "fee_exponent", "fees_enabled", "min_order_size",
-                "tick_size", "outcome"]].rename(columns={"outcome": "market_outcome"}),
+                "tick_size", "market_outcome"]],
         left_on="row_index", right_index=True, how="left",
     )
 
