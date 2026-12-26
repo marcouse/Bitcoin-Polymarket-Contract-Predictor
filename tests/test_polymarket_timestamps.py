@@ -68,13 +68,31 @@ class PolymarketTimestampTests(unittest.TestCase):
         self.assertIn(int(starts[204].timestamp()), result)
 
     def test_event_fetch_rejects_repeated_keyset_cursor(self):
+        start = pd.Timestamp("2026-04-30T14:25:00Z")
+        event = {
+            "eventStartTime": start.isoformat(),
+            "markets": [{
+                "closed": True,
+                "outcomes": '["Up", "Down"]',
+                "outcomePrices": '["1", "0"]',
+                "clobTokenIds": '["up", "down"]',
+                "feeSchedule": {"rate": 0.07, "exponent": 1},
+                "feesEnabled": True,
+                "orderMinSize": 5,
+                "orderPriceMinTickSize": 0.01,
+                "conditionId": "condition",
+            }],
+        }
         session = Mock()
-        response = Mock()
-        response.json.return_value = {"events": [], "next_cursor": "same"}
-        session.get.return_value = response
-        # Empty pages terminate normally, without attempting another cursor.
-        self.assertEqual(fetch_closed_events(240, session), {})
-        self.assertEqual(session.get.call_count, 1)
+        first = Mock()
+        first.json.return_value = {"events": [event], "next_cursor": "same"}
+        second = Mock()
+        second.json.return_value = {"events": [event], "next_cursor": "same"}
+        session.get.side_effect = [first, second]
+
+        with self.assertRaisesRegex(RuntimeError, "repeated next_cursor"):
+            fetch_closed_events(240, session)
+        self.assertEqual(session.get.call_count, 2)
 
     def test_non_utc_offsets_normalize_to_same_epoch(self):
         boundaries = pd.Series([
