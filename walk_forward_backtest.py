@@ -38,8 +38,37 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
     now = pd.Timestamp.now(tz="UTC").floor("min")
     start = now - pd.Timedelta(days=days)
     rows: list[list[float]] = []
-    cursor = start
+    output_path = Path(output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Reuse a restored GitHub Actions cache and fetch only candles after its
+    # latest complete minute. Keep the requested window, not older cache rows.
+    if output_path.exists():
+        cached = pd.read_csv(output_path)
+        required = {"timestamp", "open", "high", "low", "close", "volume"}
+        if required.issubset(cached.columns) and not cached.empty:
+            cached["timestamp"] = pd.to_numeric(cached["timestamp"], errors="coerce")
+            cached = cached.dropna(subset=["timestamp"])
+            cutoff_ms = int(start.timestamp() * 1000)
+            cached = cached[cached["timestamp"] >= cutoff_ms]
+            rows.extend(cached[["timestamp", "open", "high", "low", "close", "volume"]].values.tolist())
+            if rows:
+                cursor = pd.Timestamp(int(max(r[0] for r in rows)), unit="ms", tz="UTC") + pd.Timedelta(minutes=1)
+                print(f"Loaded {len(rows):,} cached candles; resuming from {cursor.isoformat()}.", flush=True)
+            else:
+                cursor = start
+        else:
+            cursor = start
+    else:
+        cursor = start
     page = pd.Timedelta(minutes=300)
+    total_pages = int(np.ceil((now - start) / page))
+    page_number = 0
+    started = time.monotonic()
+    print(
+        f"Coinbase fetch starting: {days} days, approximately {total_pages} pages "
+        f"of up to 300 candles each.",
+        flush=True,
+    )
     while cursor < now:
         page_end = min(cursor + page, now)
         params = {
@@ -47,15 +76,35 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
             "start": cursor.isoformat().replace("+00:00", "Z"),
             "end": page_end.isoformat().replace("+00:00", "Z"),
         }
-        response = session.get(
-            f"{base_url}/products/{product}/candles",
-            params=params,
-            timeout=30,
-        )
-        response.raise_for_status()
-        batch = response.json()
-        if not isinstance(batch, list):
-            raise RuntimeError(f"Unexpected Coinbase candle response: {batch!r}")
+        batch = None
+        for attempt in range(1, 6):
+            try:
+                response = session.get(
+                    f"{base_url}/products/{product}/candles",
+                    params=params,
+                    timeout=(10, 30),
+                )
+                response.raise_for_status()
+                batch = response.json()
+                if not isinstance(batch, list):
+                    raise RuntimeError(
+                        f"Unexpected Coinbase candle response: {batch!r}"
+                    )
+                break
+            except (requests.RequestException, ValueError) as exc:
+                if attempt == 5:
+                    raise RuntimeError(
+                        f"Coinbase candle page {page_number + 1}/{total_pages} "
+                        f"failed after {attempt} attempts: {exc}"
+                    ) from exc
+                delay = min(2 ** (attempt - 1), 16)
+                print(
+                    f"Coinbase page {page_number + 1}/{total_pages} failed "
+                    f"(attempt {attempt}/5): {exc}; retrying in {delay}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+
         # Coinbase rows: [time, low, high, open, close, volume].
         for candle in batch:
             if len(candle) != 6:
@@ -66,7 +115,23 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
                 float(low), float(closing), float(volume),
             ])
         cursor = page_end
+        page_number += 1
+
+        # Persist a recoverable checkpoint every 25 pages (~5 days).
+        if page_number % 25 == 0:
+            checkpoint = pd.DataFrame(
+                rows,
+                columns=["timestamp", "open", "high", "low", "close", "volume"],
+            ).drop_duplicates("timestamp", keep="last").sort_values("timestamp")
+            checkpoint.to_csv(output_path, index=False)
+            elapsed = time.monotonic() - started
+            print(
+                f"Coinbase progress: {page_number}/{total_pages} pages; "
+                f"{len(checkpoint):,} unique candles; {elapsed:.1f}s elapsed.",
+                flush=True,
+            )
         time.sleep(0.12)
+
     if not rows:
         raise RuntimeError("Coinbase returned no BTC-USD historical candles.")
     frame = pd.DataFrame(
@@ -75,8 +140,13 @@ def fetch_history(days: int, output: str) -> pd.DataFrame:
     frame = frame.drop_duplicates("timestamp", keep="last").sort_values("timestamp")
     frame = frame[frame["timestamp"] + CANDLE_MS <= int(now.timestamp() * 1000)]
     frame = frame.reset_index(drop=True)
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
-    frame.to_csv(output, index=False)
+    frame.to_csv(output_path, index=False)
+    elapsed = time.monotonic() - started
+    print(
+        f"Coinbase fetch complete: {page_number}/{total_pages} pages; "
+        f"{len(frame):,} unique candles; {elapsed:.1f}s elapsed.",
+        flush=True,
+    )
     return frame
 
 
@@ -157,18 +227,28 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         raise ValueError("Candle OHLC ranges are invalid.")
     if (data["timestamp"] % CANDLE_MS != 0).any():
         raise ValueError("Candle timestamps must align to exact UTC minute boundaries.")
-    by_ts = data.set_index("timestamp")
-    start = int(data["timestamp"].iloc[0])
-    end = int(data["timestamp"].iloc[-1])
+    # A sorted timestamp index makes each 300-candle lookback a bounded slice.
+    # The previous boolean filter scanned all ~345k candles for every 5m row.
+    by_ts = data.set_index("timestamp").sort_index()
+    start = int(by_ts.index[0])
+    end = int(by_ts.index[-1])
     first_boundary = ((start + HISTORY_LIMIT * CANDLE_MS + CONTRACT_MS - 1) // CONTRACT_MS) * CONTRACT_MS
+    boundaries = range(first_boundary, end - CONTRACT_MS + 1, CONTRACT_MS)
+    total_boundaries = len(boundaries)
     records = []
     skipped_history_gap = 0
     skipped_outcome_gap = 0
     skipped_flat_outcome = 0
+    skipped_analysis_error = 0
+    loop_started = time.monotonic()
+    checkpoint_path = Path("backtest-results/predictions_checkpoint.csv")
 
-    for boundary in range(first_boundary, end - CONTRACT_MS + 1, CONTRACT_MS):
-        # Information set: only fully closed candles strictly before boundary.
-        history = data[data["timestamp"] + CANDLE_MS <= boundary].tail(HISTORY_LIMIT).tail(300)
+    for boundary_number, boundary in enumerate(boundaries, start=1):
+        # Information set: exactly the 300 fully closed candles immediately
+        # before the boundary. Sorted-index slicing is O(log N + 300), not O(N).
+        history = by_ts.loc[
+            boundary - 300 * CANDLE_MS : boundary - CANDLE_MS
+        ].reset_index()
         open_ts = boundary
         close_ts = boundary + CONTRACT_MS - CANDLE_MS
         if not has_contiguous_history(history, boundary, count=300):
@@ -177,8 +257,8 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         if not has_complete_outcome_window(by_ts, boundary):
             skipped_outcome_gap += 1
             continue
-        opening = float(by_ts.loc[open_ts, "open"])
-        closing = float(by_ts.loc[close_ts, "close"])
+        opening = float(by_ts.at[open_ts, "open"])
+        closing = float(by_ts.at[close_ts, "close"])
         if opening == closing:
             skipped_flat_outcome += 1
             continue
@@ -189,6 +269,7 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
             context = analyze_market_context(history)
             features = extract_features(history)
         except (ValueError, KeyError, IndexError):
+            skipped_analysis_error += 1
             continue
         v2 = layers["combined"]["decision"]
         v3 = v3_confirmation_gate(v2, context)
@@ -207,6 +288,30 @@ def walk_forward_backtest(candles: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
             **features,
         })
 
+        if boundary_number % 500 == 0:
+            elapsed = time.monotonic() - loop_started
+            print(
+                f"Feature progress: {boundary_number:,}/{total_boundaries:,} "
+                f"boundaries; {len(records):,} evaluated; "
+                f"{elapsed:.1f}s elapsed.",
+                flush=True,
+            )
+        if len(records) and len(records) % 1000 == 0:
+            pd.DataFrame(records).to_csv(checkpoint_path, index=False)
+            print(
+                f"Saved feature checkpoint: {len(records):,} prediction rows.",
+                flush=True,
+            )
+
+    elapsed = time.monotonic() - loop_started
+    print(
+        f"Feature generation complete: {total_boundaries:,} boundaries; "
+        f"{len(records):,} evaluated; {elapsed:.1f}s elapsed; "
+        f"skipped gaps/flat/errors="
+        f"{skipped_history_gap:,}/{skipped_outcome_gap:,}/"
+        f"{skipped_flat_outcome:,}/{skipped_analysis_error:,}.",
+        flush=True,
+    )
     results = pd.DataFrame(records)
     if results.empty:
         raise ValueError("No eligible five-minute contracts could be evaluated.")
