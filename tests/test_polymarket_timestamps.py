@@ -98,47 +98,63 @@ class PolymarketTimestampTests(unittest.TestCase):
             fetch_closed_events(240, session)
         self.assertEqual(session.get.call_count, 2)
 
-    def test_entry_price_uses_data_api_v2_contract_and_envelope(self):
+    def test_entry_price_uses_first_matching_v2_trade_print(self):
         session = Mock()
         response = Mock()
         response.status_code = 200
         response.json.return_value = {
             "data": [
-                {"timestamp": 1777559105, "price": 0.42, "resolution_seconds": 60},
-                {"timestamp": 1777559120, "price": 0.44, "resolution_seconds": 60},
+                {"timestamp": 1777559120, "price": 0.44, "token_id": "token-123"},
+                {"timestamp": 1777559105, "price": 0.42, "token_id": "token-123"},
+                {"timestamp": 1777559102, "price": 0.31, "token_id": "other-token"},
             ],
             "pagination": {"has_more": False, "next_cursor": None},
         }
         session.get.return_value = response
 
-        price, point_count, status = first_entry_price(
-            "token-123", 1777559100, session
+        price, row_count, status = first_entry_price(
+            "condition-123", "token-123", 1777559100, session
         )
 
         self.assertEqual(price, 0.42)
-        self.assertEqual(point_count, 2)
+        self.assertEqual(row_count, 3)
         self.assertEqual(status, 200)
         args = session.get.call_args
-        self.assertEqual(args.args[0], "https://data-api.polymarket.com/v2/prices-history")
+        self.assertEqual(args.args[0], "https://data-api.polymarket.com/v2/trades")
         self.assertEqual(args.kwargs["params"], {
-            "token_id": "token-123",
-            "start": 1777559100,
-            "end": 1777559161,
-            "bucket_seconds": 60,
+            "condition": "condition-123",
+            "limit": 1000,
         })
 
-    def test_entry_price_handles_empty_v2_data_envelope(self):
+    def test_entry_price_pages_until_trade_feed_passes_opening_window(self):
         session = Mock()
-        response = Mock()
-        response.status_code = 200
-        response.json.return_value = {"data": [], "pagination": {"has_more": False}}
-        session.get.return_value = response
+        newest = Mock()
+        newest.status_code = 200
+        newest.json.return_value = {
+            "data": [
+                {"timestamp": 1777559130, "price": 0.46, "token_id": "token-123"},
+            ],
+            "pagination": {"has_more": True, "next_cursor": "older-page"},
+        }
+        older = Mock()
+        older.status_code = 200
+        older.json.return_value = {
+            "data": [
+                {"timestamp": 1777559099, "price": 0.40, "token_id": "token-123"},
+            ],
+            "pagination": {"has_more": False, "next_cursor": None},
+        }
+        session.get.side_effect = [newest, older]
 
-        price, point_count, status = first_entry_price("token-123", 1777559100, session)
+        price, row_count, status = first_entry_price(
+            "condition-123", "token-123", 1777559100, session
+        )
 
-        self.assertIsNone(price)
-        self.assertEqual(point_count, 0)
+        self.assertEqual(price, 0.46)
+        self.assertEqual(row_count, 2)
         self.assertEqual(status, 200)
+        self.assertEqual(session.get.call_count, 2)
+        self.assertEqual(session.get.call_args_list[1].kwargs["params"]["cursor"], "older-page")
 
     def test_non_utc_offsets_normalize_to_same_epoch(self):
         boundaries = pd.Series([
