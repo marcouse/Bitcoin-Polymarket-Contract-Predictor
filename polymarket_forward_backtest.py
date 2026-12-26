@@ -1,7 +1,7 @@
 """Research-only V4 forward test against resolved Polymarket BTC 5m markets.
 
 The model is trained on Polymarket's resolved Up/Down outcomes, then evaluated
-chronologically. Entry prices are the first Data API v2 history observation in
+chronologically. Entry prices are the first Data API v2 trade feed observation in
 the first minute of each contract; a one-tick adverse execution buffer is applied.
 Historical price points are not historical order-book quotes, so this is
 a conservative proxy simulation, not proof of executable fills.
@@ -259,7 +259,7 @@ def main():
         threshold=args.threshold, test_fraction=args.test_fraction,
     )
     scored = scored.merge(
-        joined[["start_epoch", "up_token", "down_token", "fee_rate",
+        joined[["start_epoch", "condition_id", "up_token", "down_token", "fee_rate",
                 "fee_exponent", "fees_enabled", "min_order_size",
                 "tick_size", "market_outcome"]],
         left_on="row_index", right_index=True, how="left",
@@ -290,7 +290,7 @@ def main():
                 empty_histories += 1
                 if diagnostic_samples < 5:
                     print(
-                        "Data API v2 diagnostic: HTTP "
+                        "Data API v2 trade diagnostic: HTTP "
                         f"{status_code}; history_points={point_count}; "
                         f"market_start={int(row.start_epoch)}; "
                         f"token={str(token)[:12]}...",
@@ -304,7 +304,7 @@ def main():
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 body = getattr(getattr(exc, "response", None), "text", "")
                 print(
-                    "Data API v2 diagnostic error: "
+                    "Data API v2 trade diagnostic error: "
                     f"type={type(exc).__name__}; status={status}; "
                     f"message={str(exc)[:240]}; body={body[:240]}",
                     flush=True,
@@ -350,7 +350,7 @@ def main():
 
     trade_frame = pd.DataFrame(trades)
     print(
-        "Data API v2 pricing diagnostics: "
+        "Data API v2 trade-pricing diagnostics: "
         f"candidates={candidate_count}; priced={len(trade_frame)}; "
         f"empty_history={empty_histories}; api_errors={api_errors}; "
         f"history_points={history_points}; skipped={skipped_no_price}",
@@ -358,7 +358,7 @@ def main():
     )
     if trade_frame.empty:
         raise RuntimeError(
-            "No candidate trades had usable Polymarket entry-price history; "
+            "No candidate trades had a usable Polymarket trade print in the opening minute; "
             f"Data API v2 diagnostics: candidates={candidate_count}, "
             f"empty_history={empty_histories}, api_errors={api_errors}, "
             f"history_points={history_points}. See preceding sample responses."
