@@ -127,22 +127,26 @@ def utc_epoch_seconds(values: pd.Series) -> pd.Series:
 
 
 def first_entry_price(token_id: str, start: int, session: requests.Session):
+    params = {
+        "market": token_id,
+        "startTs": int(start),
+        "endTs": int(start + ONE_MIN),
+        "fidelity": 1,
+    }
     response = session.get(
-        f"{CLOB}/prices-history",
-        params={"market": token_id, "startTs": start, "endTs": start + ONE_MIN, "fidelity": 1},
-        timeout=20,
+        f"{CLOB}/prices-history", params=params, timeout=20,
     )
     response.raise_for_status()
-    history = response.json().get("history", [])
+    payload = response.json()
+    history = payload.get("history", []) if isinstance(payload, dict) else []
     candidates = [
         (int(point["t"]), float(point["p"]))
         for point in history
-        if start <= int(point.get("t", -1)) <= start + ONE_MIN
+        if isinstance(point, dict)
+        and start <= int(point.get("t", -1)) <= start + ONE_MIN
         and 0 < float(point.get("p", 0)) < 1
     ]
-    if not candidates:
-        return None
-    return min(candidates)[1]
+    return (min(candidates)[1] if candidates else None), len(history), response.status_code
 
 
 def main():
@@ -230,16 +234,59 @@ def main():
 
     trades = []
     skipped_no_price = 0
+    api_errors = 0
+    empty_histories = 0
+    history_points = 0
+    diagnostic_samples = 0
+    candidate_count = int(scored["decision"].isin(["UP", "DOWN"]).sum())
+    print(
+        f"Pricing {candidate_count} candidate trades against CLOB history "
+        "using a 60-second window from each market start...",
+        flush=True,
+    )
     for row in scored.itertuples(index=False):
         if row.decision not in ("UP", "DOWN"):
             continue
         token = row.up_token if row.decision == "UP" else row.down_token
         try:
-            observed = first_entry_price(token, int(row.start_epoch), session)
-        except requests.RequestException:
+            observed, point_count, status_code = first_entry_price(
+                token, int(row.start_epoch), session
+            )
+            history_points += point_count
+            if observed is None:
+                empty_histories += 1
+                if diagnostic_samples < 5:
+                    print(
+                        "CLOB diagnostic: HTTP "
+                        f"{status_code}; history_points={point_count}; "
+                        f"market_start={int(row.start_epoch)}; "
+                        f"token={str(token)[:12]}...",
+                        flush=True,
+                    )
+                    diagnostic_samples += 1
+        except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
             observed = None
+            api_errors += 1
+            if diagnostic_samples < 10:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                body = getattr(getattr(exc, "response", None), "text", "")
+                print(
+                    "CLOB diagnostic error: "
+                    f"type={type(exc).__name__}; status={status}; "
+                    f"message={str(exc)[:240]}; body={body[:240]}",
+                    flush=True,
+                )
+                diagnostic_samples += 1
         if observed is None:
             skipped_no_price += 1
+            if (skipped_no_price + len(trades)) % 100 == 0:
+                print(
+                    f"Pricing progress: candidates={len(trades) + skipped_no_price}/"
+                    f"{candidate_count}; priced={len(trades)}; "
+                    f"empty_history={empty_histories}; api_errors={api_errors}; "
+                    f"history_points={history_points}",
+                    flush=True,
+                )
             continue
         tick = float(row.tick_size)
         entry = min(0.99, observed + args.slippage_ticks * tick)
@@ -269,8 +316,20 @@ def main():
         time.sleep(0.025)
 
     trade_frame = pd.DataFrame(trades)
+    print(
+        "CLOB pricing diagnostics: "
+        f"candidates={candidate_count}; priced={len(trade_frame)}; "
+        f"empty_history={empty_histories}; api_errors={api_errors}; "
+        f"history_points={history_points}; skipped={skipped_no_price}",
+        flush=True,
+    )
     if trade_frame.empty:
-        raise RuntimeError("No candidate trades had usable Polymarket entry-price history.")
+        raise RuntimeError(
+            "No candidate trades had usable Polymarket entry-price history; "
+            f"CLOB diagnostics: candidates={candidate_count}, "
+            f"empty_history={empty_histories}, api_errors={api_errors}, "
+            f"history_points={history_points}. See preceding sample responses."
+        )
     total_staked = float(trade_frame["stake_usdc"].sum())
     net = float(trade_frame["net_pnl_usdc"].sum())
     report = {
