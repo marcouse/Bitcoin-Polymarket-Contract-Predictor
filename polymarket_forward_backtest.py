@@ -37,13 +37,19 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
     now = int(pd.Timestamp.now(tz="UTC").timestamp())
     cutoff = now - days * 86400
     by_start: dict[int, dict] = {}
+    # Gamma's events list may clamp page sizes below the requested maximum.
+    # Use a conservative page size and advance until a genuinely short page;
+    # otherwise a 100-row server cap can silently truncate a 240-day scan.
+    page_size = 100
     offset = 0
+    pages_fetched = 0
+    raw_events = 0
     while True:
         response = session.get(
             f"{GAMMA}/events",
             params={
                 "series_slug": SERIES, "closed": "true",
-                "limit": 500, "offset": offset,
+                "limit": page_size, "offset": offset,
                 "order": "endDate", "ascending": "false",
             },
             timeout=30,
@@ -54,6 +60,8 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
             raise RuntimeError("Unexpected Gamma events response.")
         if not batch:
             break
+        pages_fetched += 1
+        raw_events += len(batch)
         for event in batch:
             start_value = event.get("eventStartTime") or event.get("startTime")
             if not start_value:
@@ -90,10 +98,16 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
                 "tick_size": float(market.get("orderPriceMinTickSize") or 0.01),
                 "condition_id": market.get("conditionId"),
             }
-        if len(batch) < 500:
+        if len(batch) < page_size:
             break
-        offset += 500
+        offset += len(batch)
         time.sleep(0.08)
+    print(
+        f"Polymarket event scan complete: {pages_fetched} pages; "
+        f"{raw_events:,} raw events; {len(by_start):,} resolved BTC 5m markets "
+        f"within the requested window.",
+        flush=True,
+    )
     return by_start
 
 
