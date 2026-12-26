@@ -104,9 +104,9 @@ class PolymarketTimestampTests(unittest.TestCase):
         response.status_code = 200
         response.json.return_value = {
             "data": [
-                {"timestamp": 1777559120, "price": 0.44, "token_id": "token-123"},
-                {"timestamp": 1777559105, "price": 0.42, "token_id": "token-123"},
-                {"timestamp": 1777559102, "price": 0.31, "token_id": "other-token"},
+                {"timestamp": 1777559120, "price": 0.44, "token_id": "token-123", "side": "BUY"},
+                {"timestamp": 1777559105, "price": 0.42, "token_id": "token-123", "side": "BUY"},
+                {"timestamp": 1777559102, "price": 0.31, "token_id": "other-token", "side": "BUY"},
             ],
             "pagination": {"has_more": False, "next_cursor": None},
         }
@@ -132,7 +132,7 @@ class PolymarketTimestampTests(unittest.TestCase):
         newest.status_code = 200
         newest.json.return_value = {
             "data": [
-                {"timestamp": 1777559130, "price": 0.46, "token_id": "token-123"},
+                {"timestamp": 1777559130, "price": 0.46, "token_id": "token-123", "side": "BUY"},
             ],
             "pagination": {"has_more": True, "next_cursor": "older-page"},
         }
@@ -140,7 +140,7 @@ class PolymarketTimestampTests(unittest.TestCase):
         older.status_code = 200
         older.json.return_value = {
             "data": [
-                {"timestamp": 1777559099, "price": 0.40, "token_id": "token-123"},
+                {"timestamp": 1777559099, "price": 0.40, "token_id": "token-123", "side": "BUY"},
             ],
             "pagination": {"has_more": False, "next_cursor": None},
         }
