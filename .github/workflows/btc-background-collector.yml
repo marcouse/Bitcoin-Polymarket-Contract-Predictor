@@ -78,4 +78,29 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/background_observations.jsonl data/proxy_candles.jsonl data/active_contracts.json data/scheduler_heartbeat.json
-          git diff --cached --quiet || (git commit -m "Update BTC proxy observations" && git push)
+          git diff --cached --quiet && exit 0
+
+          git commit -m "Update BTC proxy observations"
+
+          # Other workflows or manual runs may update main while collection is
+          # running. Rebase the collector commit onto the newest main before
+          # pushing, retrying transient non-fast-forward races.
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            if ! git rebase origin/main; then
+              echo "Rebase conflict while integrating concurrent collector data."
+              git rebase --abort
+              exit 1
+            fi
+
+            if git push origin HEAD:main; then
+              echo "Collector observations pushed successfully."
+              exit 0
+            fi
+
+            echo "Push race on attempt $attempt; retrying against latest main."
+            sleep $((attempt * 3))
+          done
+
+          echo "Unable to push collector observations after 5 attempts."
+          exit 1
