@@ -1,0 +1,49 @@
+name: V5 short-sample AI model comparison
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Chronological feature window; 30 days is the default quick research pass"
+        required: true
+        default: "30"
+        type: string
+  push:
+    branches:
+      - experiment/v5-ai-short-backtest
+    paths:
+      - "v5_features.py"
+      - "v5_adaptive_learning.py"
+      - "walk_forward_backtest.py"
+      - "polymarket_forward_backtest.py"
+      - "tests/test_v5_*.py"
+      - "requirements.txt"
+      - ".github/workflows/v5-short-backtest.yml"
+
+jobs:
+  short-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Build point-in-time 1m BTC feature dataset
+        run: python walk_forward_backtest.py --days "${{ inputs.days || '30' }}" --output-dir backtest-results
+      - name: Compare models on resolved Polymarket outcomes
+        run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '30' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
+      - name: Upload short-sample research results
+        uses: actions/upload-artifact@v4
+        with:
+          name: v5-short-sample-results
+          path: |
+            backtest-results/report.json
+            v5-results/
+          retention-days: 30
