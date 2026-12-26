@@ -20,7 +20,7 @@ import requests
 from adaptive_learning import run_walk_forward_learning
 
 GAMMA = "https://gamma-api.polymarket.com"
-CLOB = "https://clob.polymarket.com"
+DATA_API = "https://data-api.polymarket.com"
 SERIES = "btc-up-or-down-5m"
 FIVE_MIN = 300
 ONE_MIN = 60
@@ -127,24 +127,26 @@ def utc_epoch_seconds(values: pd.Series) -> pd.Series:
 
 
 def first_entry_price(token_id: str, start: int, session: requests.Session):
+    # Data API v2 replaced the retired CLOB /prices-history route.
+    # Its contract uses token_id/start/end/bucket_seconds and wraps points in data.
     params = {
-        "market": token_id,
-        "startTs": int(start),
-        "endTs": int(start + ONE_MIN),
-        "fidelity": 1,
+        "token_id": str(token_id),
+        "start": int(start),
+        "end": int(start + ONE_MIN + 1),
+        "bucket_seconds": ONE_MIN,
     }
     response = session.get(
-        f"{CLOB}/prices-history", params=params, timeout=20,
+        f"{DATA_API}/v2/prices-history", params=params, timeout=20,
     )
     response.raise_for_status()
     payload = response.json()
-    history = payload.get("history", []) if isinstance(payload, dict) else []
+    history = payload.get("data", []) if isinstance(payload, dict) else []
     candidates = [
-        (int(point["t"]), float(point["p"]))
+        (int(point["timestamp"]), float(point["price"]))
         for point in history
         if isinstance(point, dict)
-        and start <= int(point.get("t", -1)) <= start + ONE_MIN
-        and 0 < float(point.get("p", 0)) < 1
+        and start <= int(point.get("timestamp", -1)) <= start + ONE_MIN
+        and 0 < float(point.get("price", 0)) < 1
     ]
     return (min(candidates)[1] if candidates else None), len(history), response.status_code
 
@@ -240,7 +242,7 @@ def main():
     diagnostic_samples = 0
     candidate_count = int(scored["decision"].isin(["UP", "DOWN"]).sum())
     print(
-        f"Pricing {candidate_count} candidate trades against CLOB history "
+        f"Pricing {candidate_count} candidate trades against Polymarket Data API v2 history "
         "using a 60-second window from each market start...",
         flush=True,
     )
@@ -257,7 +259,7 @@ def main():
                 empty_histories += 1
                 if diagnostic_samples < 5:
                     print(
-                        "CLOB diagnostic: HTTP "
+                        "Data API v2 diagnostic: HTTP "
                         f"{status_code}; history_points={point_count}; "
                         f"market_start={int(row.start_epoch)}; "
                         f"token={str(token)[:12]}...",
@@ -271,7 +273,7 @@ def main():
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 body = getattr(getattr(exc, "response", None), "text", "")
                 print(
-                    "CLOB diagnostic error: "
+                    "Data API v2 diagnostic error: "
                     f"type={type(exc).__name__}; status={status}; "
                     f"message={str(exc)[:240]}; body={body[:240]}",
                     flush=True,
@@ -317,7 +319,7 @@ def main():
 
     trade_frame = pd.DataFrame(trades)
     print(
-        "CLOB pricing diagnostics: "
+        "Data API v2 pricing diagnostics: "
         f"candidates={candidate_count}; priced={len(trade_frame)}; "
         f"empty_history={empty_histories}; api_errors={api_errors}; "
         f"history_points={history_points}; skipped={skipped_no_price}",
@@ -325,8 +327,8 @@ def main():
     )
     if trade_frame.empty:
         raise RuntimeError(
-            "No candidate trades had usable Polymarket entry-price history; "
-            f"CLOB diagnostics: candidates={candidate_count}, "
+            No candidate trades had usable Polymarket entry-price history; "
+            f"Data API v2 diagnostics: candidates={candidate_count}, "
             f"empty_history={empty_histories}, api_errors={api_errors}, "
             f"history_points={history_points}. See preceding sample responses."
         )
@@ -334,7 +336,7 @@ def main():
     net = float(trade_frame["net_pnl_usdc"].sum())
     report = {
         "market_series": SERIES,
-        "market_data_source": "Polymarket Gamma resolved events + CLOB token price history",
+        "market_data_source": "Polymarket Gamma resolved events + Data API v2 token price history",
         "settlement_source": "Resolved Polymarket Up/Down outcome prices",
         "training": learning_report,
         "matched_resolved_markets": int(len(joined)),
@@ -343,7 +345,7 @@ def main():
         "skipped_missing_entry_price_or_constraints": int(skipped_no_price),
         "stake_usdc_per_trade": args.stake_usdc,
         "slippage_ticks": args.slippage_ticks,
-        "execution_assumption": "First CLOB price-history observation in first 60 seconds after market start plus adverse tick buffer; not historical ask/order-book depth and not a guaranteed fill.",
+        "execution_assumption": "First Data API v2 price-history observation in first 60 seconds after market start plus adverse tick buffer; not historical ask/order-book depth and not a guaranteed fill.",
         "fee_assumption": "Per-market Gamma feeSchedule rate/exponent where present; taker fee formula shares * rate * p * (1-p)^exponent; feesEnabled false means zero.",
         "trades_won": int(trade_frame["won"].sum()),
         "trade_win_rate_pct": round(float(trade_frame["won"].mean() * 100), 2),
