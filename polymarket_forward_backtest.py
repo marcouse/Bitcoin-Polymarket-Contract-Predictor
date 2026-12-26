@@ -1,9 +1,9 @@
 """Research-only V4 forward test against resolved Polymarket BTC 5m markets.
 
 The model is trained on Polymarket's resolved Up/Down outcomes, then evaluated
-chronologically. Entry prices are the first CLOB history observation in the
-first minute of each contract; a one-tick adverse execution buffer is applied.
-Historical CLOB price points are not historical order-book quotes, so this is
+chronologically. Entry prices are the first Data API v2 history observation in
+the first minute of each contract; a one-tick adverse execution buffer is applied.
+Historical price points are not historical order-book quotes, so this is
 a conservative proxy simulation, not proof of executable fills.
 """
 from __future__ import annotations
@@ -327,7 +327,7 @@ def main():
     )
     if trade_frame.empty:
         raise RuntimeError(
-            No candidate trades had usable Polymarket entry-price history; "
+            "No candidate trades had usable Polymarket entry-price history; "
             f"Data API v2 diagnostics: candidates={candidate_count}, "
             f"empty_history={empty_histories}, api_errors={api_errors}, "
             f"history_points={history_points}. See preceding sample responses."
