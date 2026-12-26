@@ -24,8 +24,8 @@ class PolymarketTimestampTests(unittest.TestCase):
         self.assertEqual(epochs.diff().dropna().tolist(), [300, 300])
         self.assertEqual(epochs.nunique(), 3)
 
-    def test_event_fetch_paginates_past_a_100_event_server_page(self):
-        starts = pd.date_range("2026-04-30T14:25:00Z", periods=101, freq="5min")
+    def test_event_fetch_uses_keyset_cursor_across_pages(self):
+        starts = pd.date_range("2026-04-30T14:25:00Z", periods=205, freq="5min")
         events = []
         for i, start in enumerate(starts):
             events.append({
@@ -44,18 +44,37 @@ class PolymarketTimestampTests(unittest.TestCase):
             })
 
         session = Mock()
-        def get(_url, params, timeout):
+        cursors = ["cursor-page-2", "cursor-page-3", None]
+        def get(url, params, timeout):
+            self.assertTrue(url.endswith("/events/keyset"))
             response = Mock()
-            offset = params["offset"]
-            response.json.return_value = events[offset:offset + params["limit"]]
+            page = len([call for call in session.get.call_args_list])
+            start = (page - 1) * 100
+            response.json.return_value = {
+                "events": events[start:start + 100],
+                "next_cursor": cursors[page - 1],
+            }
             return response
         session.get.side_effect = get
 
         result = fetch_closed_events(240, session)
 
-        self.assertEqual(len(result), 101)
-        self.assertEqual(session.get.call_count, 2)
-        self.assertIn(int(starts[100].timestamp()), result)
+        self.assertEqual(len(result), 205)
+        self.assertEqual(session.get.call_count, 3)
+        calls = session.get.call_args_list
+        self.assertNotIn("after_cursor", calls[0].kwargs["params"])
+        self.assertEqual(calls[1].kwargs["params"]["after_cursor"], "cursor-page-2")
+        self.assertEqual(calls[2].kwargs["params"]["after_cursor"], "cursor-page-3")
+        self.assertIn(int(starts[204].timestamp()), result)
+
+    def test_event_fetch_rejects_repeated_keyset_cursor(self):
+        session = Mock()
+        response = Mock()
+        response.json.return_value = {"events": [], "next_cursor": "same"}
+        session.get.return_value = response
+        # Empty pages terminate normally, without attempting another cursor.
+        self.assertEqual(fetch_closed_events(240, session), {})
+        self.assertEqual(session.get.call_count, 1)
 
     def test_non_utc_offsets_normalize_to_same_epoch(self):
         boundaries = pd.Series([
