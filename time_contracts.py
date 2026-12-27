@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 
 
@@ -17,13 +18,17 @@ def parse_utc_epoch_seconds(value, *, interval_seconds: int | None = None, field
     else:
         if value is None or not str(value).strip():
             raise ValueError(f"{field} is empty")
+        raw = str(value).strip()
+        fractional = re.search(r"[T ]\\d{2}:\\d{2}:\\d{2}\\.(\\d+)", raw)
+        if fractional and any(digit != "0" for digit in fractional.group(1)):
+            raise ValueError(f"{field} must have whole-second precision")
         try:
-            parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{field} is not a valid ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{field} must include an explicit UTC offset")
-    if parsed.microsecond != 0:
+    if parsed.microsecond != 0 or getattr(parsed, "nanosecond", 0) != 0:
         raise ValueError(f"{field} must have whole-second precision")
     epoch = int(parsed.astimezone(timezone.utc).timestamp())
     if interval_seconds is not None and epoch % interval_seconds:
