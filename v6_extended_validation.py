@@ -114,8 +114,9 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
                         (c.volume < 0)).sum())
     lookup = c.set_index("timestamp")
     f = features.copy()
-    f["boundary_ms"] = pd.to_datetime(f.boundary_utc, utc=True, errors="coerce").astype("int64") // 1_000_000
-    invalid_boundaries = int(f.boundary_ms.isna().sum())
+    parsed_boundaries = pd.to_datetime(f.boundary_utc, utc=True, errors="coerce")
+    invalid_boundaries = int(parsed_boundaries.isna().sum())
+    f["boundary_ms"] = parsed_boundaries.astype("int64") // 1_000_000
     boundary_aligned = int((f.boundary_ms % 300_000 != 0).sum())
     history_failures, outcome_failures, outcome_mismatches = 0, 0, 0
     for row in f.itertuples(index=False):
