@@ -131,7 +131,7 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
     boundary_aligned = int(((f.boundary_ms % 300_000 != 0) & valid_boundary).sum())
     history_failures, outcome_failures, outcome_mismatches = 0, 0, 0
     for row in f.itertuples(index=False):
-        if pd.isna(row.boundary_utc):
+        if pd.isna(row.boundary_ms):
             continue
         b = int(row.boundary_ms)
         hist = np.arange(b - 300 * 60_000, b, 60_000, dtype=np.int64)
