@@ -1,7 +1,5 @@
 name: V6 statistical validation research
 
-# Manual research rerun requested: trigger the V6 validation workflow on this branch.
-
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +9,7 @@ on:
         default: "30"
         type: string
       block_length:
-        description: "Moving-block bootstrap length in 5-minute rows"
+        description: "Primary moving-block bootstrap length in 5-minute rows"
         required: true
         default: "30"
         type: string
@@ -20,13 +18,14 @@ on:
       - experiment/v6-statistical-validation
     paths:
       - "v6_statistical_validation.py"
+      - "v6_extended_validation.py"
       - "tests/test_v6_*.py"
       - ".github/workflows/v6-statistical-validation.yml"
 
 jobs:
   v6-research:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,17 +38,20 @@ jobs:
       - name: Run repository tests
         run: python -m unittest discover -s tests -v
       - name: Build point-in-time 1m BTC feature dataset
-        run: python walk_forward_backtest.py --days "${{ inputs.days || '30' }}" --output-dir backtest-results
+        run: python walk_forward_backtest.py --days "\${{ inputs.days || '30' }}" --output-dir backtest-results
       - name: Compare candidate models on resolved Polymarket outcomes
-        run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '30' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
+        run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "\${{ inputs.days || '30' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
       - name: Run V6 paired statistical validation
-        run: python v6_statistical_validation.py --input v5-results/v5_holdout_predictions.csv --output-dir v6-results --block-length "${{ inputs.block_length || '30' }}" --iterations 5000
-      - name: Upload V5 and V6 research artifacts
+        run: python v6_statistical_validation.py --input v5-results/v5_holdout_predictions.csv --output-dir v6-results --block-length "\${{ inputs.block_length || '30' }}" --iterations 5000
+      - name: Run V6 extended validation, calibration, temporal robustness, and integrity audit
+        run: python v6_extended_validation.py --holdout v5-results/v5_holdout_predictions.csv --candles backtest-results/btc_usd_1m.csv --features backtest-results/predictions.csv --output-dir v6-results --iterations 5000
+      - name: Upload consolidated V6 research artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: v6-statistical-validation-results
+          name: v6-consolidated-validation-report
           path: |
             backtest-results/report.json
+            backtest-results/btc_usd_1m.csv
             v5-results/
             v6-results/
           retention-days: 30
