@@ -26,6 +26,10 @@ class TimestampContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "whole-second precision"):
             parse_utc_epoch_seconds("2026-04-30T14:25:00.000001Z")
 
+    def test_sub_microsecond_fraction_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "whole-second precision"):
+            parse_utc_epoch_seconds("2026-04-30T14:25:00.000000001Z")
+
     def test_non_five_minute_boundary_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "not aligned"):
             parse_utc_epoch_seconds("2026-04-30T14:26:00Z", interval_seconds=300)
