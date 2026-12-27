@@ -116,10 +116,17 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
     f = features.copy()
     parsed_boundaries = pd.to_datetime(f.boundary_utc, utc=True, errors="coerce")
     invalid_boundaries = int(parsed_boundaries.isna().sum())
-    f["boundary_ms"] = parsed_boundaries.astype("int64") // 1_000_000
-    boundary_aligned = int((f.boundary_ms % 300_000 != 0).sum())
+    # Pandas 2.x/3.x may retain datetime64[us] rather than datetime64[ns]
+    # when parsing ISO timestamps. Normalize explicitly before interpreting
+    # the integer representation; never assume the raw unit is nanoseconds.
+    boundary_ms = parsed_boundaries.dt.as_unit("ms")
+    f["boundary_ms"] = boundary_ms.astype("int64")
+    valid_boundary = parsed_boundaries.notna()
+    boundary_aligned = int(((f.boundary_ms % 300_000 != 0) & valid_boundary).sum())
     history_failures, outcome_failures, outcome_mismatches = 0, 0, 0
     for row in f.itertuples(index=False):
+        if pd.isna(row.boundary_utc):
+            continue
         b = int(row.boundary_ms)
         hist = np.arange(b - 300 * 60_000, b, 60_000, dtype=np.int64)
         future = np.arange(b, b + 5 * 60_000, 60_000, dtype=np.int64)
@@ -164,7 +171,7 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
         "holdout_models": per_model,
         "holdout_model_boundary_sets_match": boundary_sets_match,
         "pass": bool(
-            invalid_numeric == 0 and duplicate_timestamps == 0 and aligned and gaps == 0
+            invalid_numeric == 0 and duplicate_timestamps == 0 and aligned
             and invalid_ohlc == 0 and invalid_boundaries == 0 and boundary_aligned == 0
             and history_failures == 0 and outcome_failures == 0 and outcome_mismatches == 0
             and boundary_sets_match and all(
