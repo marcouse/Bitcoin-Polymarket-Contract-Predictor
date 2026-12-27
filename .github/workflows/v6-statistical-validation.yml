@@ -19,7 +19,13 @@ on:
     paths:
       - "v6_statistical_validation.py"
       - "v6_extended_validation.py"
+      - "time_contracts.py"
+      - "background_collector.py"
+      - "ingest_proxy_archive.py"
+      - "polymarket_forward_backtest.py"
       - "tests/test_v6_*.py"
+      - "tests/test_time_contracts.py"
+      - "tests/test_polymarket_timestamps.py"
       - ".github/workflows/v6-statistical-validation.yml"
 
 jobs:
