@@ -19,7 +19,7 @@ def parse_utc_epoch_seconds(value, *, interval_seconds: int | None = None, field
         if value is None or not str(value).strip():
             raise ValueError(f"{field} is empty")
         raw = str(value).strip()
-        fractional = re.search(r"[T ]\\d{2}:\\d{2}:\\d{2}\\.(\\d+)", raw)
+        fractional = re.search(r"[T ]\d{2}:\d{2}:\d{2}\.(\d+)", raw)
         if fractional and any(digit != "0" for digit in fractional.group(1)):
             raise ValueError(f"{field} must have whole-second precision")
         try:
