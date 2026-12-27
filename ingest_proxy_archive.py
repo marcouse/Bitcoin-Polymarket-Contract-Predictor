@@ -12,6 +12,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from journal_store import JournalStore
+from time_contracts import parse_utc_epoch_seconds
 
 DEFAULT_SNAPSHOTS = Path("data/background_observations.jsonl")
 
@@ -21,9 +22,10 @@ def _is_completed_proxy(record: dict) -> bool:
         count = int(record.get("closing_observation_count") or 0)
         average = float(record["closing_proxy_average"])
         opening = float(record["price_to_beat"])
-        end = datetime.fromisoformat(str(record["window_end"]).replace("Z", "+00:00"))
-        if end.tzinfo is None:
-            return False
+        end_epoch = parse_utc_epoch_seconds(
+            record["window_end"], interval_seconds=300, field="proxy window_end"
+        )
+        end = datetime.fromtimestamp(end_epoch, tz=timezone.utc)
     except (KeyError, TypeError, ValueError):
         return False
     return (
