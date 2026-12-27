@@ -18,6 +18,7 @@ import pandas as pd
 import requests
 
 from adaptive_learning import run_walk_forward_learning
+from time_contracts import parse_utc_epoch_seconds
 
 GAMMA = "https://gamma-api.polymarket.com"
 DATA_API = "https://data-api.polymarket.com"
@@ -69,7 +70,7 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
             start_value = event.get("eventStartTime") or event.get("startTime")
             if not start_value:
                 continue
-            start = int(pd.Timestamp(start_value).timestamp())
+            start = parse_utc_epoch_seconds(start_value, interval_seconds=FIVE_MIN, field="Gamma event start")
             if start < cutoff or start > now:
                 continue
             markets = event.get("markets") or []
@@ -120,10 +121,14 @@ def fetch_closed_events(days: int, session: requests.Session) -> dict[int, dict]
 
 def utc_epoch_seconds(values: pd.Series) -> pd.Series:
     """Convert UTC timestamps to Unix seconds independent of pandas datetime resolution."""
-    parsed = pd.to_datetime(values, utc=True, errors="raise")
-    # Pandas may infer datetime64[s], [ms], or [ns]. Normalize explicitly
-    # before extracting integer values so seconds are never divided as ns.
-    return parsed.dt.as_unit("s").astype("int64")
+    # Parse row-by-row so timezone-naive values and fractional-second
+    # boundaries are rejected consistently across pandas datetime resolutions.
+    return pd.Series(
+        [parse_utc_epoch_seconds(value, interval_seconds=FIVE_MIN, field="prediction boundary")
+         for value in values],
+        index=values.index,
+        dtype="int64",
+    )
 
 
 def first_entry_price(condition_id: str, token_id: str, start: int, session: requests.Session):

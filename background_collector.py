@@ -10,6 +10,8 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+
+from time_contracts import parse_utc_epoch_seconds
 from pathlib import Path
 
 BASE = "https://gateway.polymarket.us"
@@ -47,7 +49,7 @@ def to_epoch(value):
     if not value:
         return None
     try:
-        return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp())
+        return parse_utc_epoch_seconds(value, interval_seconds=300, field="market window boundary")
     except (TypeError, ValueError, OverflowError):
         return None
 
