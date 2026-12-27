@@ -10,6 +10,7 @@ import pandas as pd
 from scipy.special import expit, logit
 
 from v6_statistical_validation import _block_bootstrap, _prepare, _holm
+from time_contracts import parse_epoch_milliseconds, parse_utc_epoch_seconds
 
 CONTROL = "v4_logistic_15"
 PRIMARY = "logistic_hgb_ensemble"
@@ -97,10 +98,15 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
     if missing_c or missing_f:
         raise ValueError(f"Integrity audit missing columns: candles={missing_c}, features={missing_f}")
     c = candles.copy()
-    c["timestamp"] = pd.to_numeric(c.timestamp, errors="coerce")
+    original_count = len(c)
+    def _safe_epoch_ms(value):
+        try:
+            return parse_epoch_milliseconds(value, interval_ms=60_000, field="candle timestamp")
+        except (TypeError, ValueError, OverflowError):
+            return np.nan
+    c["timestamp"] = c.timestamp.map(_safe_epoch_ms)
     for col in ("open", "high", "low", "close", "volume"):
         c[col] = pd.to_numeric(c[col], errors="coerce")
-    original_count = len(c)
     invalid_numeric = int(c[list(required_candles)].isna().any(axis=1).sum())
     c = c.dropna(subset=list(required_candles)).sort_values("timestamp")
     duplicate_timestamps = int(c.timestamp.duplicated().sum())
@@ -114,14 +120,14 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
                         (c.volume < 0)).sum())
     lookup = c.set_index("timestamp")
     f = features.copy()
-    parsed_boundaries = pd.to_datetime(f.boundary_utc, utc=True, errors="coerce")
-    invalid_boundaries = int(parsed_boundaries.isna().sum())
-    # Pandas 2.x/3.x may retain datetime64[us] rather than datetime64[ns]
-    # when parsing ISO timestamps. Normalize explicitly before interpreting
-    # the integer representation; never assume the raw unit is nanoseconds.
-    boundary_ms = parsed_boundaries.dt.as_unit("ms")
-    f["boundary_ms"] = boundary_ms.astype("int64")
-    valid_boundary = parsed_boundaries.notna()
+    def _safe_boundary_ms(value):
+        try:
+            return parse_utc_epoch_seconds(value, interval_seconds=300, field="feature boundary") * 1000
+        except (TypeError, ValueError, OverflowError):
+            return np.nan
+    f["boundary_ms"] = f.boundary_utc.map(_safe_boundary_ms)
+    valid_boundary = f.boundary_ms.notna()
+    invalid_boundaries = int((~valid_boundary).sum())
     boundary_aligned = int(((f.boundary_ms % 300_000 != 0) & valid_boundary).sum())
     history_failures, outcome_failures, outcome_mismatches = 0, 0, 0
     for row in f.itertuples(index=False):
@@ -140,18 +146,24 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
         observed = "UP" if cl > op else "DOWN" if cl < op else "FLAT"
         if observed != str(row.outcome).upper():
             outcome_mismatches += 1
-    # Per-model holdout alignment, duplicate keys, and training chronology.
+    # Per-model holdout alignment, duplicate keys, boundary validity, and chronology.
     per_model = {}
     for model, group in holdout.groupby("model"):
+        valid_holdout_boundaries = group.boundary_utc.map(
+            lambda value: _safe_boundary_ms(value)
+        )
         per_model[str(model)] = {
             "rows": int(len(group)),
             "duplicate_row_indices": int(group.row_index.duplicated().sum()),
             "duplicate_boundaries": int(group.boundary_utc.duplicated().sum()),
+            "invalid_or_misaligned_boundaries": int(valid_holdout_boundaries.isna().sum()),
             "training_label_leakage_rows": int((pd.to_numeric(group.max_training_label_index) >= pd.to_numeric(group.row_index)).sum()),
             "training_rows_exceed_prediction_index": int((pd.to_numeric(group.training_rows) > pd.to_numeric(group.row_index)).sum())
         }
     model_boundaries = {name: set(group.boundary_utc.astype(str)) for name, group in holdout.groupby("model")}
+    model_indices = {name: set(pd.to_numeric(group.row_index).astype(int)) for name, group in holdout.groupby("model")}
     boundary_sets_match = len({tuple(sorted(v)) for v in model_boundaries.values()}) == 1
+    row_index_sets_match = len({tuple(sorted(v)) for v in model_indices.values()}) == 1
     return {
         "candle_source": candles_path,
         "feature_predictions_source": feature_predictions_path,
@@ -170,12 +182,14 @@ def _integrity_audit(candles_path: str, feature_predictions_path: str, holdout: 
         "feature_outcome_vs_candle_mismatches": outcome_mismatches,
         "holdout_models": per_model,
         "holdout_model_boundary_sets_match": boundary_sets_match,
+        "holdout_model_row_index_sets_match": row_index_sets_match,
         "pass": bool(
             invalid_numeric == 0 and duplicate_timestamps == 0 and aligned
             and invalid_ohlc == 0 and invalid_boundaries == 0 and boundary_aligned == 0
             and history_failures == 0 and outcome_failures == 0 and outcome_mismatches == 0
-            and boundary_sets_match and all(
+            and boundary_sets_match and row_index_sets_match and all(
                 v["duplicate_row_indices"] == 0 and v["duplicate_boundaries"] == 0
+                and v["invalid_or_misaligned_boundaries"] == 0
                 and v["training_label_leakage_rows"] == 0
                 and v["training_rows_exceed_prediction_index"] == 0
                 for v in per_model.values()
