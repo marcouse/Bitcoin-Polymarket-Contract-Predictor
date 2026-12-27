@@ -1,5 +1,7 @@
 name: V6 statistical validation research
 
+# Manual research rerun requested: trigger the V6 validation workflow on this branch.
+
 on:
   workflow_dispatch:
     inputs:
