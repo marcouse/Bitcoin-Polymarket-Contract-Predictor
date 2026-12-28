@@ -1,8 +1,8 @@
 {
-  "event_name": "workflow_dispatch",
-  "run_id": "52379486816",
-  "run_number": "928",
+  "event_name": "schedule",
+  "run_id": "52382201957",
+  "run_number": "932",
   "ref": "refs/heads/main",
-  "sha": "473306689db42d44e2023a716ac06ac78d371dd0",
-  "recorded_utc": "2026-12-28T20:34:01.320038+00:00"
+  "sha": "2af28e3fd52cb39368d84b859832dc69520e747d",
+  "recorded_utc": "2026-12-28T20:47:18.090870+00:00"
 }
