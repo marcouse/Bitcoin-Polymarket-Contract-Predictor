@@ -20,6 +20,7 @@ on:
       - "v7_selective_prediction.py"
       - "v7_robustness_validation.py"
       - "tests/test_v7_selective_prediction.py"
+      - "tests/test_v7_robustness_validation.py"
       - "v5_adaptive_learning.py"
       - "v5_features.py"
       - "walk_forward_backtest.py"
