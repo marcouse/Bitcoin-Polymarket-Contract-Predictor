@@ -16,11 +16,14 @@ on:
   push:
     branches:
       - experiment/v7-selective-prediction
+      - experiment/v7-regime-aware
     paths:
       - "v7_selective_prediction.py"
       - "v7_robustness_validation.py"
+      - "v7_regime_aware.py"
       - "tests/test_v7_selective_prediction.py"
       - "tests/test_v7_robustness_validation.py"
+      - "tests/test_v7_regime_aware.py"
       - "v5_adaptive_learning.py"
       - "v5_features.py"
       - "walk_forward_backtest.py"
@@ -50,6 +53,8 @@ jobs:
         run: python v7_selective_prediction.py --input v5-results/v5_holdout_predictions.csv --output-dir v7-results --calibration-fraction 0.40 --selection-fraction 0.30 --min-signals 100 --min-accuracy-pct "${{ inputs.min_accuracy_pct || '55' }}"
       - name: Run V7 three-part robustness validation
         run: python v7_robustness_validation.py --predictions v5-results/v5_holdout_predictions.csv --candles backtest-results/btc_usd_1m.csv --output-dir v7-results
+      - name: Run V7 regime-aware threshold experiment
+        run: python v7_regime_aware.py --predictions v5-results/v5_holdout_predictions.csv --candles backtest-results/btc_usd_1m.csv --output-dir v7-results
       - name: Upload consolidated V7 research artifacts
         uses: actions/upload-artifact@v4
         with:
