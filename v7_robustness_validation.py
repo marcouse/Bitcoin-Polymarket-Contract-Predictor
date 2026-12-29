@@ -50,8 +50,12 @@ def _regimes(candles, boundaries):
         v=rv[j]; t=tr[j]
         if not np.isfinite(v) or not np.isfinite(t): rows.append(("UNKNOWN","UNKNOWN")); continue
         # Rolling values are classified against expanding past-only distributions.
-        hist=rv[:j+1]; hist=hist[np.isfinite(hist)]
-        med=float(np.median(hist)) if len(hist) else v
+        # Exclude the current observation from its own volatility reference
+        # distribution: the cutoff is built strictly from earlier completed
+        # rolling-volatility observations.
+        hist=rv[:j]; hist=hist[np.isfinite(hist)]
+        if not len(hist): rows.append(("UNKNOWN","UNKNOWN")); continue
+        med=float(np.median(hist))
         vol="HIGH_VOL" if v>med else "LOW_VOL"
         trend="TRENDING" if abs(t)>=0.0015 else "RANGE"
         rows.append((vol,trend))
@@ -116,6 +120,21 @@ def _selective_lift_block_bootstrap(fold_data,iterations=2000,block=10,seed=2026
             "p_two_sided":round(float(pval),4),
             "accepted_signals":int(sum(d["active"].sum() for d in usable)),
             "folds":len(usable),"iterations":len(draws),"block_rows":block}
+
+def _supported_regime_rows(all_decisions, regimes):
+    """Return regime observations only for folds with validation-supported thresholds."""
+    rows=[]
+    for fold_no,d in all_decisions.items():
+        if not d.get("threshold_supported"):
+            continue
+        s,e=d["start"],d["end"]
+        for i in range(s,e):
+            vol,tr=regimes[i]
+            rows.append({"fold":fold_no,"volatility":vol,"trend":tr,
+                "y":int(d["y"][i-s]),"p":float(d["p"][i-s]),
+                "active":bool(d["active"][i-s]),"pred":int(d["pred"][i-s])})
+    return rows
+
 
 def run(pred_path,candle_path,out_dir):
     raw=pd.read_csv(pred_path)
@@ -190,13 +209,7 @@ def run(pred_path,candle_path,out_dir):
     # pandas may store datetime64 at second, microsecond, or nanosecond resolution.
     boundary_ms=f.boundary_utc.map(lambda stamp:int(stamp.timestamp()*1000)).to_numpy(dtype=np.int64)
     regimes=_regimes(candles,boundary_ms)
-    regime_rows=[]
-    for fold_no,d in all_decisions.items():
-        s,e=d["start"],d["end"]
-        for i in range(s,e):
-            vol,tr=regimes[i]; regime_rows.append({"fold":fold_no,"volatility":vol,"trend":tr,
-                "y":int(d["y"][i-s]),"p":float(d["p"][i-s]),"active":bool(d["active"][i-s]),
-                "pred":int(d["pred"][i-s])})
+    regime_rows=_supported_regime_rows(all_decisions,regimes)
     regime_summary={}
     rr=pd.DataFrame(regime_rows)
     for key,group in rr.groupby(["volatility","trend"]):
@@ -246,7 +259,7 @@ def run(pred_path,candle_path,out_dir):
         "validated_threshold_folds":supported,"threshold_range":threshold_range,
         "test_folds_with_30_signals":signal_folds,"regime_groups":len(regime_summary)}},
       "limitations":["Rolling folds reuse one historical source window and are not independent future-market replication.",
-        "Volatility and trend regimes are derived strictly from completed candles before each boundary; Coinbase remains an exchange proxy.",
+        "Regime performance includes only test folds whose thresholds were selected successfully on preceding validation data; volatility baselines exclude the current observation. Coinbase remains an exchange proxy.",
         "Calibration method comparison is descriptive across fold test blocks; no method is declared superior absent consistent metric improvement.",
         "This milestone validates a selective research mechanism, not V4 superiority, profitable execution, or live trading readiness.",
         "No Polymarket fills, contract prices, fees, spread, slippage, or settlement-oracle equivalence are modeled."]}
