@@ -29,7 +29,15 @@ def _regimes(candles, boundaries):
     if not need.issubset(c.columns): raise ValueError("Candles need timestamp and close")
     c["timestamp"]=pd.to_numeric(c.timestamp,errors="coerce")
     c["close"]=pd.to_numeric(c.close,errors="coerce")
-    c=c.dropna(subset=["timestamp","close"]).drop_duplicates("timestamp").sort_values("timestamp")
+    c=c.dropna(subset=["timestamp","close"]).copy()
+    # Normalize common epoch units to milliseconds. Coinbase's collector writes
+    # ms, while older cached exports may contain seconds or nanoseconds.
+    scale=float(c["timestamp"].abs().median()) if len(c) else 0.0
+    if scale and scale < 1e11:
+        c["timestamp"]=c["timestamp"]*1000.0
+    elif scale > 1e14:
+        c["timestamp"]=c["timestamp"]/1_000_000.0
+    c=c.drop_duplicates("timestamp").sort_values("timestamp")
     c["lr"]=np.log(c.close).diff()
     c["rv60"]=c.lr.rolling(60,min_periods=60).std(ddof=0)
     c["trend60"]=c.close/c.close.shift(60)-1
@@ -103,16 +111,23 @@ def run(pred_path,candle_path,out_dir):
             # Canonical Platt selection for threshold-stability/regime evaluation.
             model=_fit_calibrator("platt",cp,cy); cv=_apply("platt",model,vp); ct=_apply("platt",model,tp)
             margin,_=select_threshold(vy,cv,min_signals=50,min_accuracy_pct=52.0)
-            if margin is None: margin=0.15 # fail-closed fallback: require very high confidence
-            active=np.abs(ct-.5)>=margin; pred=(ct>=.5).astype(int)
+            threshold_supported=margin is not None
+            # Keep a conservative fallback for diagnostics only. It is never
+            # counted as a validation-selected threshold or milestone evidence.
+            applied_margin=float(margin) if threshold_supported else 0.15
+            pred=(ct>=.5).astype(int)
+            active=(np.abs(ct-.5)>=applied_margin) if threshold_supported else np.zeros(len(ct),dtype=bool)
             fold_rows.append({"fold":fold_no,"calibration_rows":len(cp),"selection_rows":len(vy),"test_rows":len(ty),
-                "selected_margin":margin,"signals":int(active.sum()),"coverage_pct":round(float(active.mean()*100),2),
+                "threshold_supported":bool(threshold_supported),"selected_margin":float(margin) if threshold_supported else None,
+                "applied_fallback_margin":None if threshold_supported else applied_margin,
+                "signals":int(active.sum()),"coverage_pct":round(float(active.mean()*100),2),
                 "selective_accuracy_pct":round(float((pred[active]==ty[active]).mean()*100),2) if active.any() else None,
                 "all_row_accuracy_pct":round(float((pred==ty).mean()*100),2),
                 "selective_brier":round(float(np.mean((ct[active]-ty[active])**2)),6) if active.any() else None,
                 "test_start":str(f.boundary_utc.iloc[tstart]),"test_end":str(f.boundary_utc.iloc[tend-1])})
             if name==PRIMARY:
-                all_decisions.setdefault(fold_no,{"y":ty,"p":ct,"active":active,"pred":pred,"start":tstart,"end":tend})
+                all_decisions.setdefault(fold_no,{"y":ty,"p":ct,"active":active,"pred":pred,
+                    "threshold_supported":bool(threshold_supported),"start":tstart,"end":tend})
         cal_summary={}
         for kind,rows in cal_aggregate.items():
             total=sum(x["total"] for x in rows); signals=sum(x["signals"] for x in rows); correct=sum(x["correct"] for x in rows)
@@ -121,10 +136,12 @@ def run(pred_path,candle_path,out_dir):
                 "mean_ece":round(float(np.mean([x["ece"] for x in rows])),6) if rows else None,
                 "pooled_selective_accuracy_pct":round(correct/signals*100,3) if signals else None,
                 "pooled_coverage_pct":round(signals/total*100,3) if total else None,"fold_detail":rows}
+        supported=[x for x in fold_rows if x["threshold_supported"]]
         results[name]={"calibration_comparison":cal_summary,"rolling_selective_folds":fold_rows,
-            "threshold_stability":{"folds":len(fold_rows),"margins":[x["selected_margin"] for x in fold_rows],
-                "margin_range":round(max(x["selected_margin"] for x in fold_rows)-min(x["selected_margin"] for x in fold_rows),3) if fold_rows else None,
-                "positive_selective_lift_folds":sum(x["selective_accuracy_pct"] is not None and x["selective_accuracy_pct"]>x["all_row_accuracy_pct"] for x in fold_rows)}}
+            "threshold_stability":{"folds":len(fold_rows),"validated_threshold_folds":len(supported),
+                "margins":[x["selected_margin"] for x in supported],
+                "margin_range":round(max(x["selected_margin"] for x in supported)-min(x["selected_margin"] for x in supported),3) if supported else None,
+                "positive_selective_lift_folds":sum(x["selective_accuracy_pct"] is not None and x["selective_accuracy_pct"]>x["all_row_accuracy_pct"] for x in supported)}}
     # Regime stratification on primary model's held-out rolling test predictions.
     f=raw[raw.model==PRIMARY].copy().sort_values("row_index").reset_index(drop=True)
     f["boundary_utc"]=pd.to_datetime(f.boundary_utc,utc=True)
@@ -147,27 +164,39 @@ def run(pred_path,candle_path,out_dir):
             "selective_brier":round(float(np.mean((a.p-a.y)**2)),6) if len(a) else None}
     primary=results[PRIMARY]; v4=results[CONTROL]
     pacc=primary["calibration_comparison"]["platt"]["pooled_selective_accuracy_pct"]
-    v4acc=v4["calibration_comparison"]["platt"]["pooled_selective_accuracy_pct"]
     coverage=primary["calibration_comparison"]["platt"]["pooled_coverage_pct"]
+    platt_folds=primary["calibration_comparison"]["platt"]["folds_with_threshold"]
     lifts=primary["threshold_stability"]["positive_selective_lift_folds"]
-    # Milestone means selective mechanism is repeatable, not that it beats V4 statistically.
-    passed=(primary["calibration_comparison"]["platt"]["folds_with_threshold"]>=2 and
-            lifts>=2 and coverage is not None and coverage>=20 and pacc is not None and pacc>=55 and
-            primary["threshold_stability"]["margin_range"] is not None and
-            primary["threshold_stability"]["margin_range"]<=0.10 and
-            sum(v["signals"]>=30 for v in primary["rolling_selective_folds"])>=2 and
-            len(regime_summary)>=2)
+    supported=primary["threshold_stability"]["validated_threshold_folds"]
+    threshold_range=primary["threshold_stability"]["margin_range"]
+    signal_folds=sum(v["threshold_supported"] and v["signals"]>=30 for v in primary["rolling_selective_folds"])
+    criteria={
+        "at_least_2_platt_threshold_folds":platt_folds>=2,
+        "selective_accuracy_at_least_55_pct":pacc is not None and pacc>=55,
+        "coverage_at_least_20_pct":coverage is not None and coverage>=20,
+        "selective_lift_in_at_least_2_folds":lifts>=2,
+        "threshold_range_at_most_0_10":threshold_range is not None and threshold_range<=0.10,
+        "at_least_2_test_folds_with_30_signals":signal_folds>=2,
+        "at_least_2_observed_market_regimes":len(regime_summary)>=2
+    }
+    # Milestone means repeatable out-of-sample selectivity, not V4 superiority.
+    passed=all(criteria.values())
     report={"experiment":"V7 three-part robustness validation","data_rows":len(f),
       "test_1_calibration_comparison":{name:results[name]["calibration_comparison"] for name in (PRIMARY,CONTROL)},
       "test_2_threshold_stability":{name:results[name]["threshold_stability"] for name in (PRIMARY,CONTROL)},
-      "test_3_regime_robustness":regime_summary,"folds":{name:results[name]["rolling_selective_folds"] for name in (PRIMARY,CONTROL)},
+      "test_3_regime_robustness":{"groups":regime_summary,
+        "classification_counts":{str(k):int(v) for k,v in pd.Series([f"{a}/{b}" for a,b in regimes]).value_counts().items()},
+        "candle_timestamp_min":int(pd.to_numeric(candles.timestamp,errors="coerce").min()),
+        "candle_timestamp_max":int(pd.to_numeric(candles.timestamp,errors="coerce").max()),
+        "boundary_min_ms":int((f.boundary_utc.astype("int64")//1_000_000).min()),
+        "boundary_max_ms":int((f.boundary_utc.astype("int64")//1_000_000).max())},
+      "folds":{name:results[name]["rolling_selective_folds"] for name in (PRIMARY,CONTROL)},
       "milestone_gate":{"decision":"V7_SELECTIVE_ROBUSTNESS_MILESTONE_PASSED" if passed else "V7_SELECTIVE_ROBUSTNESS_MILESTONE_NOT_MET",
-        "passed":bool(passed),"criteria":{"at_least_2_platt_threshold_folds":True,"selective_accuracy_at_least_55_pct":True,
-        "coverage_at_least_20_pct":True,"selective_lift_in_at_least_2_folds":True,"threshold_range_at_most_0_10":True,
-        "at_least_2_test_folds_with_30_signals":True,"at_least_2_observed_market_regimes":True},
-        "observed":{"platt_folds":primary["calibration_comparison"]["platt"]["folds_with_threshold"],
-        "pooled_selective_accuracy_pct":pacc,"pooled_coverage_pct":coverage,"positive_lift_folds":lifts,
-        "threshold_range":primary["threshold_stability"]["margin_range"],"regime_groups":len(regime_summary)}},
+        "passed":bool(passed),"criteria":criteria,
+        "observed":{"platt_folds":platt_folds,"pooled_selective_accuracy_pct":pacc,
+        "pooled_coverage_pct":coverage,"positive_lift_folds":lifts,
+        "validated_threshold_folds":supported,"threshold_range":threshold_range,
+        "test_folds_with_30_signals":signal_folds,"regime_groups":len(regime_summary)}},
       "limitations":["Rolling folds reuse one historical source window and are not independent future-market replication.",
         "Volatility and trend regimes are derived strictly from completed candles before each boundary; Coinbase remains an exchange proxy.",
         "Calibration method comparison is descriptive across fold test blocks; no method is declared superior absent consistent metric improvement.",
