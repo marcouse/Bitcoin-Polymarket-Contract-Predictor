@@ -1,13 +1,24 @@
 {
-  "cpc-btc-updown-5m-2026-12-29-0245z": {
-    "slug": "cpc-btc-updown-5m-2026-12-29-0245z",
-    "market_id": "3957523",
+  "cpc-btc-updown-5m-2026-12-29-0255z": {
+    "slug": "cpc-btc-updown-5m-2026-12-29-0255z",
+    "market_id": "3957510",
     "market": "BTC Up or Down 5m",
     "horizon": "5m",
-    "window_start": "2026-12-29T02:45:00Z",
-    "window_end": "2026-12-29T02:50:00Z",
-    "start_epoch": 1798512300,
-    "end_epoch": 1798512600,
-    "price_to_beat": 48940.41
+    "window_start": "2026-12-29T02:55:00Z",
+    "window_end": "2026-12-29T03:00:00Z",
+    "start_epoch": 1798512900,
+    "end_epoch": 1798513200,
+    "price_to_beat": 48812.21
+  },
+  "cpc-btc-updown-5m-2026-12-29-0300z": {
+    "slug": "cpc-btc-updown-5m-2026-12-29-0300z",
+    "market_id": "3957500",
+    "market": "BTC Up or Down 5m",
+    "horizon": "5m",
+    "window_start": "2026-12-29T03:00:00Z",
+    "window_end": "2026-12-29T03:05:00Z",
+    "start_epoch": 1798513200,
+    "end_epoch": 1798513500,
+    "price_to_beat": 48818.47
   }
 }
