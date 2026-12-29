@@ -109,7 +109,9 @@ def _selective_lift_block_bootstrap(fold_data,iterations=2000,block=10,seed=2026
         return {"delta_pp":round(float(observed),3),"ci95_pp":None,"p_two_sided":None,
                 "accepted_signals":int(sum(d["active"].sum() for d in usable)),"folds":len(usable)}
     lo,hi=np.quantile(draws,[.025,.975])
-    pval=(np.sum(np.abs(draws)>=abs(observed))+1)/(len(draws)+1)
+    # Center the bootstrap distribution under the null before estimating p.
+    null_deviations=np.asarray(draws)-observed
+    pval=(np.sum(np.abs(null_deviations)>=abs(observed))+1)/(len(draws)+1)
     return {"delta_pp":round(float(observed),3),"ci95_pp":[round(float(lo),3),round(float(hi),3)],
             "p_two_sided":round(float(pval),4),
             "accepted_signals":int(sum(d["active"].sum() for d in usable)),
@@ -184,7 +186,10 @@ def run(pred_path,candle_path,out_dir):
     # Regime stratification on primary model's held-out rolling test predictions.
     f=raw[raw.model==PRIMARY].copy().sort_values("row_index").reset_index(drop=True)
     f["boundary_utc"]=pd.to_datetime(f.boundary_utc,utc=True)
-    regimes=_regimes(candles,(f.boundary_utc.astype("int64")//1_000_000).to_numpy())
+    # Convert timezone-aware timestamps through Unix seconds explicitly:
+    # pandas may store datetime64 at second, microsecond, or nanosecond resolution.
+    boundary_ms=f.boundary_utc.map(lambda stamp:int(stamp.timestamp()*1000)).to_numpy(dtype=np.int64)
+    regimes=_regimes(candles,boundary_ms)
     regime_rows=[]
     for fold_no,d in all_decisions.items():
         s,e=d["start"],d["end"]
@@ -230,8 +235,8 @@ def run(pred_path,candle_path,out_dir):
         "classification_counts":{str(k):int(v) for k,v in pd.Series([f"{a}/{b}" for a,b in regimes]).value_counts().items()},
         "candle_timestamp_min":int(pd.to_numeric(candles.timestamp,errors="coerce").min()),
         "candle_timestamp_max":int(pd.to_numeric(candles.timestamp,errors="coerce").max()),
-        "boundary_min_ms":int((f.boundary_utc.astype("int64")//1_000_000).min()),
-        "boundary_max_ms":int((f.boundary_utc.astype("int64")//1_000_000).max())},
+        "boundary_min_ms":int(boundary_ms.min()),
+        "boundary_max_ms":int(boundary_ms.max())},
       "folds":{name:results[name]["rolling_selective_folds"] for name in (PRIMARY,CONTROL)},
       "milestone_gate":{"decision":"V7_SELECTIVE_ROBUSTNESS_MILESTONE_PASSED" if passed else "V7_SELECTIVE_ROBUSTNESS_MILESTONE_NOT_MET",
         "passed":bool(passed),"criteria":criteria,
