@@ -76,6 +76,45 @@ def _boot_delta(a,b,iterations=4000,seed=20261228,block=10):
             "p_two_sided":round(float((np.sum(np.abs(vals)>=abs(obs))+1)/(iterations+1)),4),"n":n,
             "block_rows":block,"iterations":iterations}
 
+def _selective_lift_block_bootstrap(fold_data,iterations=2000,block=10,seed=20261228):
+    """Paired moving-block CI for accepted accuracy minus all-row accuracy.
+
+    Resampling stays within each chronological test fold; only folds with a
+    threshold selected on their own validation block are eligible.
+    """
+    usable=[d for d in fold_data if d.get("threshold_supported") and np.asarray(d["active"]).any()]
+    if not usable:
+        return {"delta_pp":None,"ci95_pp":None,"p_two_sided":None,"accepted_signals":0,"folds":0}
+    def metric(sampled):
+        ys=np.concatenate([x[0] for x in sampled])
+        preds=np.concatenate([x[1] for x in sampled])
+        active=np.concatenate([x[2] for x in sampled])
+        if not active.any(): return np.nan
+        return (np.mean(preds[active]==ys[active])-np.mean(preds==ys))*100
+    arrays=[(np.asarray(d["y"],int),np.asarray(d["pred"],int),np.asarray(d["active"],bool)) for d in usable]
+    observed=metric(arrays)
+    rng=np.random.default_rng(seed); draws=[]
+    for _ in range(iterations):
+        sampled=[]
+        for y,p,a in arrays:
+            n=len(y); chunks=[]
+            while sum(len(z) for z in chunks)<n:
+                start=int(rng.integers(0,max(1,n-block+1)))
+                chunks.append(np.arange(start,min(start+block,n)))
+            ix=np.concatenate(chunks)[:n]
+            sampled.append((y[ix],p[ix],a[ix]))
+        value=metric(sampled)
+        if np.isfinite(value): draws.append(value)
+    if not draws:
+        return {"delta_pp":round(float(observed),3),"ci95_pp":None,"p_two_sided":None,
+                "accepted_signals":int(sum(d["active"].sum() for d in usable)),"folds":len(usable)}
+    lo,hi=np.quantile(draws,[.025,.975])
+    pval=(np.sum(np.abs(draws)>=abs(observed))+1)/(len(draws)+1)
+    return {"delta_pp":round(float(observed),3),"ci95_pp":[round(float(lo),3),round(float(hi),3)],
+            "p_two_sided":round(float(pval),4),
+            "accepted_signals":int(sum(d["active"].sum() for d in usable)),
+            "folds":len(usable),"iterations":len(draws),"block_rows":block}
+
 def run(pred_path,candle_path,out_dir):
     raw=pd.read_csv(pred_path)
     candles=pd.read_csv(candle_path)
@@ -170,11 +209,14 @@ def run(pred_path,candle_path,out_dir):
     supported=primary["threshold_stability"]["validated_threshold_folds"]
     threshold_range=primary["threshold_stability"]["margin_range"]
     signal_folds=sum(v["threshold_supported"] and v["signals"]>=30 for v in primary["rolling_selective_folds"])
+    lift_inference=_selective_lift_block_bootstrap(list(all_decisions.values()))
+    lift_ci=lift_inference["ci95_pp"]
     criteria={
         "at_least_2_platt_threshold_folds":platt_folds>=2,
         "selective_accuracy_at_least_55_pct":pacc is not None and pacc>=55,
         "coverage_at_least_20_pct":coverage is not None and coverage>=20,
         "selective_lift_in_at_least_2_folds":lifts>=2,
+        "block_bootstrap_lift_ci_lower_gt_zero":lift_ci is not None and lift_ci[0]>0,
         "threshold_range_at_most_0_10":threshold_range is not None and threshold_range<=0.10,
         "at_least_2_test_folds_with_30_signals":signal_folds>=2,
         "at_least_2_observed_market_regimes":len(regime_summary)>=2
@@ -195,6 +237,7 @@ def run(pred_path,candle_path,out_dir):
         "passed":bool(passed),"criteria":criteria,
         "observed":{"platt_folds":platt_folds,"pooled_selective_accuracy_pct":pacc,
         "pooled_coverage_pct":coverage,"positive_lift_folds":lifts,
+        "block_bootstrap_selective_lift":lift_inference,
         "validated_threshold_folds":supported,"threshold_range":threshold_range,
         "test_folds_with_30_signals":signal_folds,"regime_groups":len(regime_summary)}},
       "limitations":["Rolling folds reuse one historical source window and are not independent future-market replication.",
