@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import pandas as pd
-from v7_robustness_validation import _fit_calibrator, _apply, _folds, _regimes, _selective_lift_block_bootstrap
+from v7_robustness_validation import _fit_calibrator, _apply, _folds, _regimes, _selective_lift_block_bootstrap, _supported_regime_rows
 
 class V7RobustnessTests(unittest.TestCase):
     def test_rolling_folds_are_chronological_and_disjoint(self):
@@ -61,5 +61,20 @@ class V7RobustnessTests(unittest.TestCase):
         self.assertEqual(result["folds"],1)
         self.assertEqual(result["accepted_signals"],100)
         self.assertIsNotNone(result["ci95_pp"])
+
+
+    def test_regime_rows_exclude_folds_without_supported_threshold(self):
+        y=np.array([1,0,1,0])
+        pred=np.array([1,1,1,0])
+        active=np.array([True,True,False,True])
+        decisions={
+            1:{"y":y[:2],"p":np.array([.7,.6]),"active":active[:2],"pred":pred[:2],
+               "threshold_supported":True,"start":0,"end":2},
+            2:{"y":y[2:],"p":np.array([.4,.8]),"active":active[2:],"pred":pred[2:],
+               "threshold_supported":False,"start":2,"end":4}
+        }
+        rows=_supported_regime_rows(decisions,[("LOW_VOL","RANGE")]*4)
+        self.assertEqual(len(rows),2)
+        self.assertEqual({r["fold"] for r in rows},{1})
 
 if __name__=="__main__": unittest.main()
