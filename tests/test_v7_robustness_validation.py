@@ -61,4 +61,5 @@ class V7RobustnessTests(unittest.TestCase):
         self.assertEqual(result["folds"],1)
         self.assertEqual(result["accepted_signals"],100)
         self.assertIsNotNone(result["ci95_pp"])
-\nif __name__=="__main__": unittest.main()
+
+if __name__=="__main__": unittest.main()
