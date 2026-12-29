@@ -6,7 +6,7 @@ on:
       days:
         description: "Historical feature window in days"
         required: true
-        default: "60"
+        default: "90"
         type: string
       min_accuracy_pct:
         description: "Minimum validation accuracy for a selective threshold"
@@ -46,9 +46,9 @@ jobs:
       - name: Run repository tests
         run: python -m unittest discover -s tests -v
       - name: Build point-in-time BTC feature dataset
-        run: python walk_forward_backtest.py --days "${{ inputs.days || '60' }}" --output-dir backtest-results
+        run: python walk_forward_backtest.py --days "${{ inputs.days || '90' }}" --output-dir backtest-results
       - name: Generate chronological V5 candidate predictions
-        run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '60' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
+        run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '90' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
       - name: Run V7 calibration and selective prediction
         run: python v7_selective_prediction.py --input v5-results/v5_holdout_predictions.csv --output-dir v7-results --calibration-fraction 0.40 --selection-fraction 0.30 --min-signals 100 --min-accuracy-pct "${{ inputs.min_accuracy_pct || '55' }}"
       - name: Run V7 three-part robustness validation
