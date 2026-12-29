@@ -1,13 +1,13 @@
 {
-  "cpc-btc-updown-5m-2026-12-29-0805z": {
-    "slug": "cpc-btc-updown-5m-2026-12-29-0805z",
-    "market_id": "3961630",
+  "cpc-btc-updown-5m-2026-12-29-0815z": {
+    "slug": "cpc-btc-updown-5m-2026-12-29-0815z",
+    "market_id": "3961621",
     "market": "BTC Up or Down 5m",
     "horizon": "5m",
-    "window_start": "2026-12-29T08:05:00Z",
-    "window_end": "2026-12-29T08:10:00Z",
-    "start_epoch": 1798531500,
-    "end_epoch": 1798531800,
-    "price_to_beat": 48423.54
+    "window_start": "2026-12-29T08:15:00Z",
+    "window_end": "2026-12-29T08:20:00Z",
+    "start_epoch": 1798532100,
+    "end_epoch": 1798532400,
+    "price_to_beat": 48500.4
   }
 }
