@@ -30,6 +30,10 @@ on:
       - "analysis_engines.py"
       - "exchange_feeds.py"
 
+concurrency:
+  group: v8-computers-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   v8-research:
     runs-on: ubuntu-latest
