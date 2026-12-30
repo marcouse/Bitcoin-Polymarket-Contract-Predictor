@@ -2,7 +2,8 @@
 
 **Status:** V7 research milestone closed; no production or live-trading promotion.
 **Branch:** `experiment/v7-regime-aware`
-**Validated commit:** `66253a58d7fb983e601790afb93dc0324fba5e5c`
+**Validated code commit:** `66253a58d7fb983e601790afb93dc0324fba5e5c`
+**Audit documentation commit:** `253f43cd35d77bc5bc3c42ca03c4860ae2109f5b`
 **90-day workflow:** [Run #13](https://github.com/marcouse/Bitcoin-Polymarket-Contract-Predictor/actions/runs/52637244322)
 **Artifact:** [v7-selective-prediction-report](https://github.com/marcouse/Bitcoin-Polymarket-Contract-Predictor/actions/runs/52637244322/artifacts/18196255163)
 
@@ -93,8 +94,9 @@ Regime-aware minus global selective accuracy was +0.006 percentage points; paire
 - Dataset, V5, V7, robustness and regime-aware stages all completed successfully.
 - Consolidated report artifact uploaded (521,265 bytes).
 - No failed workflow steps.
+- The experiment branch is **diverged from main**: comparison reported 104 commits ahead and 621 behind. This branch has not been merged. Do not merge it as-is; integration would require a separate, deliberate reconciliation and validation.
 - No main-branch merge, deployment, live-trading change or capital allocation is authorized by this audit.
 
 Outstanding research before any live-readiness claim: independent forward-time replication, settlement-source alignment, probability calibration evaluation on a truly untouched future period, and execution-aware analysis incorporating market prices, fills, fees, spread and slippage.
 
-**Final disposition:** V7 research milestone closed. Global selective prediction remains the reference; calibration remains unproven as an improvement; regime adaptation remains experimental. V8 may be considered only after this V7 closure.
+**Final disposition:** V7 research milestone closed on its experiment branch. Global selective prediction remains the reference; calibration remains unproven as an improvement; regime adaptation remains experimental. V8 may be considered only after this V7 closure.
