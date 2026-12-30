@@ -1,4 +1,5 @@
 name: V8 MAGI independent computers and council research
+# Replays each computer against aligned, resolved five-minute outcomes.
 
 on:
   workflow_dispatch:
