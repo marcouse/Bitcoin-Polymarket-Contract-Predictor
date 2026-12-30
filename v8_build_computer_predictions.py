@@ -57,9 +57,13 @@ def build(candles_path: str, v5_path: str, meta_path: str,
     if (outcomes != 1).any():
         raise ValueError("V5 outcomes disagree across models.")
     labels = v5.drop_duplicates("boundary_utc").set_index("boundary_utc").market_outcome
-    aligned = meta.set_index("boundary_utc").join(grouped, how="inner").join(labels, how="inner")
+    aligned = meta.set_index("boundary_utc").join(grouped, how="inner")
+    aligned = aligned.join(labels.rename("v5_market_outcome"), how="inner")
     if aligned.empty:
         raise ValueError("No aligned V5/V8 meta test rows.")
+    if not aligned.market_outcome.astype(str).equals(aligned.v5_market_outcome.astype(str)):
+        raise ValueError("V5 and V8 market outcome labels disagree.")
+    aligned = aligned.drop(columns=["v5_market_outcome"])
     if not set(aligned.market_outcome).issubset({"UP", "DOWN"}):
         raise ValueError("Invalid market outcomes in aligned test data.")
     archives = load_archive(casper_archive) if casper_archive else []
