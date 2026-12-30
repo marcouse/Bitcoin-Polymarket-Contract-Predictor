@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from analysis_engines import analyze_engines
+from analysis_engines import analyze_engines, analyze_multi_timeframe
 
 
 @dataclass
@@ -41,27 +41,39 @@ def _direction(score: float, threshold: float) -> str:
     return "UP" if score >= threshold else "DOWN" if score <= -threshold else "NO TRADE"
 
 
-def melchior_technical(df: pd.DataFrame) -> MagiOpinion:
-    """MELCHIOR: fast technical reader; directional score, not probability."""
-    result = analyze_engines(df)
+def melchior_technical(df: pd.DataFrame, now=None) -> MagiOpinion:
+    """MELCHIOR: fast technical reader with closed 1m/5m confirmation when available."""
+    fast = analyze_engines(df)
+    result = fast
+    timeframe_note = "Single-timeframe mode (timestamped candles unavailable)."
+    if "timestamp" in df.columns:
+        layers = analyze_multi_timeframe(df, now=now)
+        result = layers["combined"]
+        timeframe_note = (
+            f"1m={layers['1m']['decision']} ({layers['1m']['ensemble_score']:.1f}); "
+            f"closed 5m={layers['5m']['decision']} ({layers['5m']['ensemble_score']:.1f}); "
+            f"alignment={result['alignment']}."
+        )
     score = float(result["ensemble_score"])
     disagreement = bool(result["disagreement"])
     strength = float(result["signal_strength"])
     abstain = result["decision"] == "NO TRADE" or strength < 22
-    direction = "NO TRADE" if abstain else ("UP" if score > 0 else "DOWN")
+    direction = "NO TRADE" if abstain else result["decision"]
     evidence = [
         f"Technical ensemble score: {score:.1f}/100",
         f"Signal strength heuristic: {strength:.1f}/100 (not a probability)",
-        f"Volatility regime: {result['volatility_regime']}",
-        f"RSI: {result['rsi']:.1f}; relative volume: {result['relative_volume']:.2f}x",
+        timeframe_note,
+        f"Fast volatility regime: {fast['volatility_regime']}",
+        f"Fast RSI: {fast['rsi']:.1f}; relative volume: {fast['relative_volume']:.2f}x",
     ]
     caveats = [
         "Uses exchange OHLCV; exchange volume is not order-book liquidity.",
         "Liquidity sweep is a candle-wick proxy, not observed institutional flow.",
         "Directional score is not a calibrated win probability.",
+        "Multi-timeframe confirmation is a heuristic pending independent ablation.",
     ]
     if disagreement:
-        caveats.append("Technical sub-engines disagree; conviction is reduced.")
+        caveats.append("Technical sub-engines or timeframes disagree; conviction is reduced.")
     return MagiOpinion(
         "MELCHIOR", "Technical and price-action intelligence",
         "Decisive, observant, fast", direction, round(score, 2),
@@ -97,7 +109,10 @@ def balthasar_quantitative(
     dispersion = float(np.std(values, ddof=0)) if len(values) > 1 else 0.0
     direction_score = (center - 0.5) * 200
     agreement = 1.0 - min(1.0, dispersion / 0.25)
-    confidence = abs(direction_score) * (0.55 + 0.45 * agreement)
+    base_direction = values >= 0.5
+    meta_direction = center >= 0.5
+    vote_agreement = float(np.mean(base_direction == meta_direction))
+    confidence = abs(direction_score) * (0.45 + 0.35 * agreement + 0.20 * vote_agreement)
 
     caveats = [
         "Raw model output is not a calibrated probability unless calibration is independently validated.",
@@ -111,12 +126,15 @@ def balthasar_quantitative(
                 metric_notes.append(f"{name} historical Brier: {float(metrics['brier_score']):.4f}")
     if dispersion >= 0.12:
         caveats.append("High disagreement among base-model forecasts.")
-    abstain = abs(direction_score) < 8 or confidence < 12 or dispersion >= 0.20
+    if vote_agreement < 0.60:
+        caveats.append("Meta-model direction conflicts with a majority of base-model forecasts.")
+    abstain = abs(direction_score) < 8 or confidence < 12 or dispersion >= 0.20 or vote_agreement < 0.60
     direction = "NO TRADE" if abstain else _direction(direction_score, 8)
     evidence = [
         f"Statistical center: {center:.4f} (raw model score)",
         f"Base-model dispersion: {dispersion:.4f}",
-        f"Base-model agreement factor: {agreement:.2f}",
+        f"Base-model dispersion agreement factor: {agreement:.2f}",
+        f"Base-model directional vote agreement with meta output: {vote_agreement:.2f}",
         f"Models represented: {len(values)}",
         *metric_notes,
     ]
