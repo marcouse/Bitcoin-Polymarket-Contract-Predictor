@@ -1,4 +1,4 @@
-name: V8 MAGI tri-computer research
+name: V8 MAGI independent computers and council research
 
 on:
   workflow_dispatch:
@@ -10,17 +10,24 @@ on:
         type: string
   push:
     branches:
-      - experiment/v8-meta-model-phase1
+      - experiment/v8-computers-phase2
     paths:
       - "v8_meta_model.py"
       - "v8_computers.py"
+      - "v8_independent_scorecards.py"
+      - "v8_casper_archive.py"
+      - "v8_build_computer_predictions.py"
       - "tests/test_v8_meta_model.py"
       - "tests/test_v8_computers.py"
+      - "tests/test_v8_independent_scorecards.py"
+      - "tests/test_v8_casper_archive.py"
+      - "tests/test_v8_build_computer_predictions.py"
       - ".github/workflows/v8-meta-model.yml"
       - "v5_adaptive_learning.py"
       - "v5_features.py"
       - "walk_forward_backtest.py"
       - "analysis_engines.py"
+      - "exchange_feeds.py"
 
 jobs:
   v8-research:
@@ -43,10 +50,14 @@ jobs:
         run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '90' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
       - name: Run V8 leakage-aware meta-model evaluation
         run: python v8_meta_model.py --input v5-results/v5_holdout_predictions.csv --output-dir v8-results --train-fraction 0.50 --validation-fraction 0.25 --c 0.5
+      - name: Build point-in-time independent MAGI computer opinions
+        run: python v8_build_computer_predictions.py --candles backtest-results/btc_usd_1m.csv --v5 v5-results/v5_holdout_predictions.csv --meta v8-results/v8_final_predictions.csv --output v8-results/v8_computer_predictions.csv
+      - name: Score individual computers and council
+        run: python v8_independent_scorecards.py --input v8-results/v8_computer_predictions.csv --output-dir v8-results
       - name: Upload V8 research artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: v8-meta-model-phase1-report
+          name: v8-independent-computers-council-report
           path: |
             backtest-results/report.json
             v5-results/v5_report.json
