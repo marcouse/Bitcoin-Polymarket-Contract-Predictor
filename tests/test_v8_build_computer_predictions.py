@@ -46,12 +46,12 @@ class V8PredictionBuilderTests(unittest.TestCase):
             output = root/"opinions.csv"
             result = build(str(root/"candles.csv"), str(root/"v5.csv"),
                            str(root/"meta.csv"), str(output))
-        self.assertEqual(len(result), 9)
-        self.assertEqual(result.boundary_utc.nunique(), 3)
-        casper = result[result.computer == "CASPER"]
-        self.assertTrue(casper.abstain.all())
-        self.assertFalse(casper.data_available.any())
-        self.assertTrue(output.exists())
+            self.assertTrue(output.exists())
+            self.assertEqual(len(result), 9)
+            self.assertEqual(result.boundary_utc.nunique(), 3)
+            casper = result[result.computer == "CASPER"]
+            self.assertTrue(casper.abstain.all())
+            self.assertFalse(casper.data_available.any())
 
 
 if __name__ == "__main__":
