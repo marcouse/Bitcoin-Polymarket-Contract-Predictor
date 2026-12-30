@@ -72,7 +72,7 @@ def build(candles_path: str, v5_path: str, meta_path: str,
                     np.array_equal(history.timestamp.to_numpy(dtype="int64"),
                                    np.arange(boundary_ms-300*CANDLE_MS,boundary_ms,CANDLE_MS,dtype="int64")))
         if complete:
-            opinion = melchior_technical(history)
+            opinion = melchior_technical(history, now=boundary)
             mel_direction, mel_abstain, mel_score = opinion.direction, opinion.abstain, opinion.score
         else:
             mel_direction, mel_abstain, mel_score = "NO TRADE", True, 0.0
