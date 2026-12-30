@@ -73,6 +73,9 @@ def append_snapshot(path: str | Path, snapshot: dict) -> dict:
     record = normalize_snapshot(snapshot)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    existing = load_archive(target) if target.exists() else []
+    if existing and record["captured_at"] <= existing[-1]["captured_at"]:
+        raise ValueError("New archive timestamp must be later than the last stored snapshot.")
     # Append-only: never rewrite earlier observations.
     with target.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
