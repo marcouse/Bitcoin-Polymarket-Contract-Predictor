@@ -129,14 +129,21 @@ def smc_engine(df: pd.DataFrame) -> dict:
         structure, break_index = 1.0, len(c)-1
     elif last_low and last_close < last_low[1]:
         structure, break_index = -1.0, len(c)-1
-    # Classify a break as CHOCH only if the prior confirmed structure broke
-    # the other way; this is descriptive and does not alter the direction.
+    # One-pass historical structure state. A pivot is admitted only after
+    # its two right-side confirmation candles have closed.
     prior_bias = 0.0
-    for i in range(80, len(c)-1):
-        hs, ls = _confirmed_swings(h[:i+1], l[:i+1])
-        if hs and c[i] > hs[-1][1]:
+    confirmed_high = confirmed_low = None
+    for i in range(4, len(c)-1):
+        pivot = i - 2
+        window_h = h[pivot-2:pivot+3]
+        window_l = l[pivot-2:pivot+3]
+        if len(window_h) == 5 and h[pivot] == np.max(window_h) and np.sum(h[pivot] == window_h) == 1:
+            confirmed_high = float(h[pivot])
+        if len(window_l) == 5 and l[pivot] == np.min(window_l) and np.sum(l[pivot] == window_l) == 1:
+            confirmed_low = float(l[pivot])
+        if confirmed_high is not None and c[i] > confirmed_high:
             prior_bias = 1.0
-        elif ls and c[i] < ls[-1][1]:
+        elif confirmed_low is not None and c[i] < confirmed_low:
             prior_bias = -1.0
     event = "BOS" if structure else "NO_CONFIRMED_BREAK"
     if structure and prior_bias and structure != prior_bias:
