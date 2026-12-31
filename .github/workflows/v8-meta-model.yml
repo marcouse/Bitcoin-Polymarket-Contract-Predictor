@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - experiment/v8-computers-phase2
+      - experiment/v8-melchior-specialists-research
     paths:
       - "v8_meta_model.py"
       - "v8_computers.py"
@@ -29,6 +30,10 @@ on:
       - "walk_forward_backtest.py"
       - "analysis_engines.py"
       - "exchange_feeds.py"
+      - "v8_melchior_specialists.py"
+      - "v8_melchior_specialist_research.py"
+      - "tests/test_v8_melchior_specialists.py"
+      - "tests/test_v8_melchior_specialist_research.py"
 
 concurrency:
   group: v8-computers-${{ github.ref }}
@@ -51,6 +56,9 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Build point-in-time BTC feature dataset
         run: python walk_forward_backtest.py --days "${{ inputs.days || '90' }}" --output-dir backtest-results
+      - name: Evaluate standalone ICT, SMC and price-action specialists
+        if: github.ref == 'refs/heads/experiment/v8-melchior-specialists-research'
+        run: python v8_melchior_specialist_research.py --candles backtest-results/btc_usd_1m.csv --predictions backtest-results/predictions.csv --output-dir specialist-results
       - name: Generate prequential V5 base-model predictions
         run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '90' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
       - name: Run V8 leakage-aware meta-model evaluation
@@ -67,4 +75,5 @@ jobs:
             backtest-results/report.json
             v5-results/v5_report.json
             v8-results/
+            specialist-results/
           retention-days: 30
