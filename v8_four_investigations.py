@@ -214,7 +214,14 @@ def run(v5_path: str,candles_path: str,out_dir: str) -> dict:
     # Disagreement: compare actual live-style abstention outputs on same test segment.
     bpred=np.where(pfull>=.5,"UP","DOWN")
     mel=mel_pred[va:]
-    b_active=np.abs(pfull-.5)>=.04
+    base_test=xt.to_numpy(dtype=float)
+    dispersion=np.std(base_test,axis=1)
+    direction_score=(pfull-.5)*200
+    agreement=1-np.minimum(1,dispersion/.25)
+    vote_agreement=np.mean((base_test>=.5)==(pfull[:,None]>=.5),axis=1)
+    b_confidence=np.abs(direction_score)*(.45+.35*agreement+.20*vote_agreement)
+    # Reproduce BALTHASAR's actual abstention policy, not a looser substitute.
+    b_active=(np.abs(direction_score)>=8)&(b_confidence>=12)&(dispersion<.20)&(vote_agreement>=.60)
     mel_active=np.isin(mel,["UP","DOWN"])
     both=b_active & mel_active
     disagree=both & (bpred!=mel)
@@ -228,7 +235,7 @@ def run(v5_path: str,candles_path: str,out_dir: str) -> dict:
         "balthasar_when_disagree":metrics(yt,bpred,disagree),
         "melchior_when_disagree":metrics(yt,mel,disagree),
         "agreement_when_both_active":metrics(yt,bpred,agree),
-        "note":"BALTHASAR active threshold is a fixed 4 percentage-point margin; matched sets are identical."
+        "note":"BALTHASAR active status reproduces the current V8 abstention rule; matched sets are identical."
     }
     # Hybrid: same five base predictions plus technical features. Train-only fit.
     hybrid=fit_model(pd.concat([xtr,ttr],axis=1),ytr)
