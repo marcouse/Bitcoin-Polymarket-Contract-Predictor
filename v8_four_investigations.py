@@ -191,7 +191,8 @@ def run(v5_path: str,candles_path: str,out_dir: str) -> dict:
         fast_side=np.where(fast_adj>=18,"UP",np.where(fast_adj<=-18,"DOWN","NO TRADE"))
         slow_side=frame.slow_direction.to_numpy()
         combined_score=.4*fast_adj+.6*slow_score
-        confirmed=(fast_side==slow_side)&np.isin(fast_side,["UP","DOWN"])&(np.abs(combined_score)>=18)
+        combined_strength=np.minimum(frame.fast_strength.to_numpy(),frame.slow_strength.to_numpy())
+        confirmed=(fast_side==slow_side)&np.isin(fast_side,["UP","DOWN"])&(np.abs(combined_score)>=18)&(combined_strength>=22)
         pred=np.where(confirmed,fast_side,"NO TRADE")
         report["technical_ablation"][g]=metrics(yt,pred[va:]) | {
             "method":"remove one weighted fast technical component; preserve slow-timeframe confirmation",
