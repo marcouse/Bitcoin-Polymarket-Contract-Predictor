@@ -70,6 +70,10 @@ def technical_row(history: pd.DataFrame, boundary: pd.Timestamp) -> dict:
         "mel_direction":combined["decision"] if combined["decision"] in ("UP","DOWN") and combined["signal_strength"]>=22 else "NO TRADE",
         "fast_score":float(fast["ensemble_score"]),
         "slow_score":float(slow["ensemble_score"]),
+        "fast_direction":fast["decision"],
+        "slow_direction":slow["decision"],
+        "fast_strength":float(fast["signal_strength"]),
+        "slow_strength":float(slow["signal_strength"]),
         "fast_trend":float(scores["Trend"]),
         "fast_momentum":float(scores["Momentum"]),
         "fast_volume":float(scores["Volume"]),
@@ -179,12 +183,20 @@ def run(v5_path: str,candles_path: str,out_dir: str) -> dict:
            "Support / resistance":"fast_support_resistance","Reversal":"fast_reversal",
            "Pattern":"fast_pattern","Liquidity sweep proxy":"fast_sweep"}
     base_score=frame.mel_score.to_numpy()
-    # Reconstruct component score ablations from fast weighted components, then keep 5m direction gate.
+    # Remove one fast component at a time and preserve slow-timeframe confirmation.
     for g,comp in groups.items():
         w=weights[comp[0]]
-        adjusted=(base_score-frame[names[comp[0]]].to_numpy()*w)/(1-w)
-        pred=np.where(adjusted>=18,"UP",np.where(adjusted<=-18,"DOWN","NO TRADE"))
-        report["technical_ablation"][g]=metrics(yt,pred[va:]) | {"method":"remove component from fast ensemble; retain existing multi-timeframe decision approximation"}
+        fast_adj=(frame.fast_score.to_numpy()-frame[names[comp[0]]].to_numpy()*w)/(1-w)
+        slow_score=frame.slow_score.to_numpy()
+        fast_side=np.where(fast_adj>=18,"UP",np.where(fast_adj<=-18,"DOWN","NO TRADE"))
+        slow_side=frame.slow_direction.to_numpy()
+        combined_score=.4*fast_adj+.6*slow_score
+        confirmed=(fast_side==slow_side)&np.isin(fast_side,["UP","DOWN"])&(np.abs(combined_score)>=18)
+        pred=np.where(confirmed,fast_side,"NO TRADE")
+        report["technical_ablation"][g]=metrics(yt,pred[va:]) | {
+            "method":"remove one weighted fast technical component; preserve slow-timeframe confirmation",
+            "component_weight":w
+        }
     # Exact current MELCHIOR baseline, as replayed on same final test rows.
     mel_pred=frame.mel_direction.to_numpy()
     report["technical_ablation"]["MELCHIOR_current"]=metrics(yt,mel_pred[va:])
