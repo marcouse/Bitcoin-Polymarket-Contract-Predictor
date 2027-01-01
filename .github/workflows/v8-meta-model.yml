@@ -13,6 +13,7 @@ on:
     branches:
       - experiment/v8-computers-phase2
       - experiment/v8-melchior-specialists-research
+      - experiment/v8-four-investigations
     paths:
       - "v8_meta_model.py"
       - "v8_computers.py"
@@ -32,6 +33,7 @@ on:
       - "exchange_feeds.py"
       - "v8_melchior_specialists.py"
       - "v8_melchior_specialist_research.py"
+      - "v8_four_investigations.py"
       - "tests/test_v8_melchior_specialists.py"
       - "tests/test_v8_melchior_specialist_research.py"
 
@@ -67,6 +69,9 @@ jobs:
         run: python v8_build_computer_predictions.py --candles backtest-results/btc_usd_1m.csv --v5 v5-results/v5_holdout_predictions.csv --meta v8-results/v8_final_predictions.csv --output v8-results/v8_computer_predictions.csv
       - name: Score individual computers and council
         run: python v8_independent_scorecards.py --input v8-results/v8_computer_predictions.csv --output-dir v8-results
+      - name: Run four leakage-aware engine investigations
+        if: github.ref == 'refs/heads/experiment/v8-four-investigations'
+        run: python v8_four_investigations.py --v5 v5-results/v5_holdout_predictions.csv --candles backtest-results/btc_usd_1m.csv --output-dir v8-four-results
       - name: Upload V8 research artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -74,6 +79,8 @@ jobs:
           path: |
             backtest-results/report.json
             v5-results/v5_report.json
+            v5-results/v5_holdout_predictions.csv
             v8-results/
             specialist-results/
+            v8-four-results/
           retention-days: 30
