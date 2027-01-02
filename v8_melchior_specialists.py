@@ -1,9 +1,8 @@
-"""Standalone ICT, SMC and price-action research engines for BTC 5m contracts.
+"""Unified MELCHIOR technical synthesis from ICT, SMC and price-action lenses.
 
-These engines are deliberately NOT wired into MELCHIOR. They use only the
-OHLCV rows supplied by a point-in-time replay and emit heuristic scores,
-never calibrated probabilities. Definitions are explicit proxies, not claims
-about institutional intent or actual resting liquidity.
+The three analytical lenses are fused into one auditable decision. Their
+scores are heuristic, never calibrated probabilities. Definitions are explicit
+OHLCV proxies, not claims about institutional intent or actual resting liquidity.
 """
 from __future__ import annotations
 
