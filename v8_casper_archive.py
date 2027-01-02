@@ -80,6 +80,9 @@ def normalize_snapshot(snapshot: dict) -> dict:
     open_interest_usd = snapshot.get("open_interest_usd")
     if open_interest_usd is not None:
         open_interest_usd = _finite_positive(open_interest_usd, "open_interest_usd")
+    oi_window = snapshot.get("open_interest_change_window_seconds")
+    if oi_window is not None:
+        oi_window = _finite_positive(oi_window, "open_interest_change_window_seconds")
     for key in ("funding_observed_at", "open_interest_observed_at"):
         value = snapshot.get(key)
         if value is not None:
@@ -96,6 +99,7 @@ def normalize_snapshot(snapshot: dict) -> dict:
         **optional,
         **timestamps,
         "open_interest_usd": open_interest_usd,
+        "open_interest_change_window_seconds": oi_window,
         "news_items": clean_news,
         "news_metadata": snapshot.get("news_metadata", {}),
         "source_metadata": snapshot.get("source_metadata", {}),
