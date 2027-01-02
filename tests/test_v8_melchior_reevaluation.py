@@ -22,4 +22,7 @@ class MelchiorReevaluationTests(unittest.TestCase):
             self.assertTrue((root/"out"/"melchior_horizon_scorecards.csv").exists())
             scores=pd.read_csv(root/"out"/"melchior_horizon_scorecards.csv")
             self.assertIn("MELCHIOR_FAST_1M",set(scores.engine))
+            self.assertIn("accuracy_wilson_95_pct",set(scores.columns))
+            self.assertIn("paired_comparisons_vs_current_wrapper",report)
+            self.assertIn("1",report["paired_comparisons_vs_current_wrapper"])
 if __name__=="__main__": unittest.main()
