@@ -1,6 +1,14 @@
 name: CASPER free-source external data archive
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - experiment/v8-melchior-casper-activation
+    paths:
+      - "v8_casper_collector.py"
+      - "v8_casper_archive.py"
+      - "v8_casper_artifact.py"
+      - ".github/workflows/v8-casper-collector.yml"
   schedule:
     - cron: "*/15 * * * *"
 permissions:
