@@ -88,11 +88,16 @@ def collect_snapshot(path: str|Path, now=None):
  spot=fetch_prices(); news,news_errors=fetch_news(now=captured)
  derivatives=fetch_derivatives(now=captured)
  history=load_archive(path) if Path(path).exists() else []
- prior_oi=next((r.get("open_interest_usd") for r in reversed(history)
-                if r.get("open_interest_usd") is not None),None)
- oi_change=None
- if prior_oi and derivatives["open_interest_usd"]:
-  oi_change=(derivatives["open_interest_usd"]/float(prior_oi)-1)*100
+ prior_record=next((r for r in reversed(history)
+                    if r.get("open_interest_usd") is not None),None)
+ prior_oi=prior_record.get("open_interest_usd") if prior_record else None
+ oi_change=None; oi_window=None
+ if prior_oi and derivatives["open_interest_usd"] and prior_record:
+  oi_window=captured-float(prior_record["captured_at"])
+  if oi_window>0:
+   oi_change=(derivatives["open_interest_usd"]/float(prior_oi)-1)*100
+  else:
+   oi_window=None
  snapshot={
   "captured_at":captured,
   "prices":{venue:{"price":item["price"],"observed_at":item.get("received_at",captured)}
@@ -101,6 +106,7 @@ def collect_snapshot(path: str|Path, now=None):
   "funding_observed_at":derivatives["funding_observed_at"],
   "open_interest_usd":derivatives["open_interest_usd"],
   "open_interest_change_pct":oi_change,
+  "open_interest_change_window_seconds":oi_window,
   "open_interest_observed_at":derivatives["open_interest_observed_at"],
   "news_items":news,"news_sentiment":_headline_score(news,now=captured),
   "news_metadata":{"providers":list(RSS_FEEDS),"errors":news_errors,
