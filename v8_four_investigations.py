@@ -44,19 +44,45 @@ def wilson(hits: int, n: int) -> list[float] | None:
 
 
 def metrics(y: np.ndarray, pred: np.ndarray, active: np.ndarray | None=None) -> dict:
-    if active is None: active=np.ones(len(y),dtype=bool)
-    ok=active & np.isin(pred,["UP","DOWN"])
-    n=int(ok.sum()); hits=int(np.sum(pred[ok]==y[ok]))
+    """Score UP/DOWN predictions against either string or binary outcomes.
+
+    The original implementation compared string predictions with integer
+    labels (0/1), silently producing zero hits. Normalize labels before every
+    comparison so all accuracy and balanced-accuracy fields are meaningful.
+    """
+    y = np.asarray(y)
+    pred = np.asarray(pred)
+    if y.ndim != 1 or pred.ndim != 1 or len(y) != len(pred):
+        raise ValueError("y and pred must be one-dimensional arrays of equal length.")
+    if np.issubdtype(y.dtype, np.number):
+        if not np.isin(y, [0, 1]).all():
+            raise ValueError("Numeric outcomes must be binary 0/1.")
+        target = np.where(y == 1, "UP", "DOWN")
+    else:
+        target = np.char.upper(y.astype(str))
+    if not np.isin(target, ["UP", "DOWN"]).all():
+        raise ValueError("Outcomes must be UP/DOWN or binary 0/1.")
+    pred = np.char.upper(pred.astype(str))
+    if active is None:
+        active = np.ones(len(target), dtype=bool)
+    active = np.asarray(active, dtype=bool)
+    if len(active) != len(target):
+        raise ValueError("active mask must match outcome length.")
+    ok = active & np.isin(pred, ["UP", "DOWN"])
+    n = int(ok.sum())
+    hits = int(np.sum(pred[ok] == target[ok]))
     if n:
-        up=y[ok]=="UP"; down=y[ok]=="DOWN"
-        uprec=float(np.mean(pred[ok][up]=="UP")) if up.any() else np.nan
-        dnrec=float(np.mean(pred[ok][down]=="DOWN")) if down.any() else np.nan
-        bal=(uprec+dnrec)/2 if np.isfinite(uprec) and np.isfinite(dnrec) else None
-    else: bal=None
-    return {"signals":n,"coverage_pct":round(n/len(y)*100,3) if len(y) else 0,
-            "correct":hits,"accuracy_pct":round(hits/n*100,3) if n else None,
-            "balanced_accuracy_pct":round(bal*100,3) if bal is not None else None,
-            "wilson_95_pct":wilson(hits,n)}
+        up = target[ok] == "UP"
+        down = target[ok] == "DOWN"
+        uprec = float(np.mean(pred[ok][up] == "UP")) if up.any() else np.nan
+        dnrec = float(np.mean(pred[ok][down] == "DOWN")) if down.any() else np.nan
+        bal = (uprec + dnrec) / 2 if np.isfinite(uprec) and np.isfinite(dnrec) else None
+    else:
+        bal = None
+    return {"signals": n, "coverage_pct": round(n / len(target) * 100, 3) if len(target) else 0,
+            "correct": hits, "accuracy_pct": round(hits / n * 100, 3) if n else None,
+            "balanced_accuracy_pct": round(bal * 100, 3) if bal is not None else None,
+            "wilson_95_pct": wilson(hits, n)}
 
 
 def technical_row(history: pd.DataFrame, boundary: pd.Timestamp) -> dict:
