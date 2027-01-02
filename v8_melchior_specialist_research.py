@@ -116,9 +116,7 @@ def run_research(candles_path: str, predictions_path: str, output_dir: str) -> d
             continue
         opinions = [
             ("MELCHIOR_BASELINE", base.direction),
-            ("ICT", ict["direction"]), ("SMC", smc["direction"]),
-            ("PRICE_ACTION", pa["direction"]),
-            ("SPECIALIST_ENSEMBLE", ensemble["direction"]),
+            ("MELCHIOR_UNIFIED", unified["direction"]),
         ]
         for name, direction in opinions:
             records.append({
