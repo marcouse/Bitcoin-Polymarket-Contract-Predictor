@@ -88,7 +88,7 @@ jobs:
       - name: Score individual computers and council
         run: python v8_independent_scorecards.py --input v8-results/v8_computer_predictions.csv --output-dir v8-results
       - name: Run four leakage-aware engine investigations
-        if: github.ref == 'refs/heads/experiment/v8-melchior-specialists-research'
+        if: github.ref == 'refs/heads/experiment/v8-melchior-specialists-research' || github.ref == 'refs/heads/experiment/v8-melchior-casper-activation'
         run: python v8_four_investigations.py --v5 v5-results/v5_holdout_predictions.csv --candles backtest-results/btc_usd_1m.csv --output-dir v8-four-results
       - name: Upload V8 research artifacts
         uses: actions/upload-artifact@v4
