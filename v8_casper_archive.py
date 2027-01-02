@@ -69,7 +69,7 @@ def normalize_snapshot(snapshot: dict) -> dict:
             continue
         published_at = float(item.get("published_at", captured_at))
         if not math.isfinite(published_at) or published_at > captured_at + 60:
-            continue
+            raise ValueError("News publication timestamp is invalid or in the future.")
         clean_news.append({
             "source": str(item.get("source", "unknown"))[:80],
             "title": str(item["title"])[:500],
