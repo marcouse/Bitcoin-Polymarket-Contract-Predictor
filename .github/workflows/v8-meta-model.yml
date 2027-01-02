@@ -35,6 +35,16 @@ on:
       - "v8_four_investigations.py"
       - "tests/test_v8_melchior_specialists.py"
       - "tests/test_v8_melchior_specialist_research.py"
+      - "v8_melchior_reevaluation.py"
+      - "v8_casper_collector.py"
+      - "v8_casper_artifact.py"
+      - "tests/test_v8_melchior_reevaluation.py"
+      - "tests/test_v8_casper_collector.py"
+      - "tests/test_v8_casper_extended.py"
+
+permissions:
+  actions: read
+  contents: read
 
 concurrency:
   group: v8-computers-${{ github.ref }}
@@ -60,12 +70,20 @@ jobs:
       - name: Evaluate standalone ICT, SMC and price-action specialists
         if: github.ref == 'refs/heads/experiment/v8-melchior-specialists-research'
         run: python v8_melchior_specialist_research.py --candles backtest-results/btc_usd_1m.csv --predictions backtest-results/predictions.csv --output-dir specialist-results
+      - name: Reevaluate MELCHIOR across forward horizons and setup families
+        if: github.ref == 'refs/heads/experiment/v8-melchior-casper-activation'
+        run: python v8_melchior_reevaluation.py --candles backtest-results/btc_usd_1m.csv --predictions backtest-results/predictions.csv --output-dir melchior-reevaluation
       - name: Generate prequential V5 base-model predictions
         run: python v5_adaptive_learning.py --input backtest-results/predictions.csv --days "${{ inputs.days || '90' }}" --output-dir v5-results --validation-fraction 0.20 --test-fraction 0.20 --retrain-every 250
       - name: Run V8 leakage-aware meta-model evaluation
         run: python v8_meta_model.py --input v5-results/v5_holdout_predictions.csv --output-dir v8-results --train-fraction 0.50 --validation-fraction 0.25 --c 0.5
+      - name: Restore latest CASPER external archive for point-in-time replay
+        if: github.ref == 'refs/heads/experiment/v8-melchior-casper-activation'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python v8_casper_artifact.py restore
       - name: Build point-in-time independent MAGI computer opinions
-        run: python v8_build_computer_predictions.py --candles backtest-results/btc_usd_1m.csv --v5 v5-results/v5_holdout_predictions.csv --meta v8-results/v8_final_predictions.csv --output v8-results/v8_computer_predictions.csv
+        run: python v8_build_computer_predictions.py --candles backtest-results/btc_usd_1m.csv --v5 v5-results/v5_holdout_predictions.csv --meta v8-results/v8_final_predictions.csv --casper-archive data/casper_external_archive.jsonl --output v8-results/v8_computer_predictions.csv
       - name: Score individual computers and council
         run: python v8_independent_scorecards.py --input v8-results/v8_computer_predictions.csv --output-dir v8-results
       - name: Run four leakage-aware engine investigations
@@ -81,5 +99,6 @@ jobs:
             v5-results/v5_holdout_predictions.csv
             v8-results/
             specialist-results/
+            melchior-reevaluation/
             v8-four-results/
           retention-days: 30
