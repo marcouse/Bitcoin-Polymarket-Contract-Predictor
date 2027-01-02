@@ -24,11 +24,46 @@ def _stats(frame):
     for side in ("UP","DOWN"):
         group=active[active.outcome==side]
         if len(group): recalls.append(float((group.signal==side).mean()))
+    if n:
+        p=hits/n; z=1.96; den=1+z*z/n
+        center=(p+z*z/(2*n))/den
+        half=z*np.sqrt((p*(1-p)+z*z/(4*n))/n)/den
+        wilson=[round(max(0,center-half)*100,2),round(min(1,center+half)*100,2)]
+    else: wilson=None
     return {"observations":int(len(frame)),"signals":n,
             "coverage_pct":round(100*n/len(frame),3) if len(frame) else 0,
             "accuracy_pct":round(100*hits/n,3) if n else None,
+            "accuracy_wilson_95_pct":wilson,
             "balanced_accuracy_pct":round(100*float(np.mean(recalls)),3) if len(recalls)==2 else None,
             "correct":hits,"abstentions":int(len(frame)-n)}
+
+
+
+def _paired_lift(frame, candidate, baseline="MELCHIOR_CURRENT_WRAPPER",
+                 reps=500, block=12, seed=917):
+    pivot=frame.pivot(index="boundary_utc",columns="engine",values="signal").sort_index()
+    labels=frame.drop_duplicates("boundary_utc").set_index("boundary_utc").outcome.reindex(pivot.index)
+    if candidate not in pivot or baseline not in pivot:
+        return {"matched_signals":0,"lift_pp":None,"ci_95_pp":None}
+    base=pivot[baseline].to_numpy(); cand=pivot[candidate].to_numpy()
+    y=labels.to_numpy()
+    mask=np.isin(base,["UP","DOWN"]) & np.isin(cand,["UP","DOWN"])
+    n=int(mask.sum())
+    if n < max(36,block*3):
+        return {"matched_signals":n,"lift_pp":None,"ci_95_pp":None,
+                "note":"Insufficient matched active signals for block bootstrap."}
+    diff=(cand==y).astype(float)-(base==y).astype(float)
+    observed=float(np.mean(diff[mask])*100)
+    rng=np.random.default_rng(seed); total=len(diff); blocks=int(np.ceil(total/block))
+    starts=np.arange(max(1,total-block+1)); samples=[]
+    for _ in range(reps):
+        idx=np.concatenate([np.arange(st,st+block) for st in rng.choice(starts,blocks)])[:total]
+        selected=mask[idx]
+        if selected.any(): samples.append(float(np.mean(diff[idx][selected])*100))
+    ci=[round(float(np.quantile(samples,.025)),3),round(float(np.quantile(samples,.975)),3)] if samples else None
+    return {"matched_signals":n,"lift_pp":round(observed,3),"ci_95_pp":ci,
+            "bootstrap_reps":reps,"block_length_contracts":block,
+            "note":"Paired block bootstrap over chronological boundaries; overlapping forward horizons remain dependent."}
 
 
 def _signal(score, threshold=18):
@@ -114,6 +149,13 @@ def run(candles_path,predictions_path,output_dir):
         scorecards.append({"horizon_minutes":int(h),"engine":e,**_stats(g)})
     score=pd.DataFrame(scorecards)
     score.to_csv(out/"melchior_horizon_scorecards.csv",index=False)
+    paired={}
+    for horizon in HORIZONS:
+        subset=frame[frame.horizon_minutes==horizon]
+        paired[str(horizon)]={
+            engine:_paired_lift(subset,engine)
+            for engine in ("MELCHIOR_FAST_1M","MELCHIOR_SLOW_5M")
+        }
     setup=[]
     for (h,e,tag),g in frame.assign(tag=frame.setup_tags.str.split("|")).explode("tag").groupby(["horizon_minutes","engine","tag"]):
         setup.append({"horizon_minutes":int(h),"engine":e,"setup":tag,**_stats(g)})
@@ -125,6 +167,7 @@ def run(candles_path,predictions_path,output_dir):
             "horizons_minutes":list(HORIZONS),"evaluated_boundaries":int(frame.boundary_utc.nunique()),
             "skipped_boundaries":int(skipped),"rows":len(frame),
             "important":"Forward-horizon direction is not identical to Polymarket settlement; flat outcomes are excluded. Overlapping observations are dependent.",
+            "paired_comparisons_vs_current_wrapper":paired,
             "promotion":"No component or timeframe promotion based on a single aggregate accuracy. Require chronological replication, useful coverage, balanced accuracy, uncertainty intervals and no leakage.",
             "scorecards":scorecards}
     (out/"melchior_horizon_report.json").write_text(json.dumps(report,indent=2))
