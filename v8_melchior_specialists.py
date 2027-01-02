@@ -185,3 +185,50 @@ def specialist_ensemble(opinions: list[dict]) -> dict:
         "abstain": direction == "NO TRADE", "is_probability": False,
         "evidence": [f"Votes UP={up}, DOWN={down}, abstain={3-len(active)}."],
     }
+
+
+def melchior_unified_technical_engine(df: pd.DataFrame) -> dict:
+    """One MELCHIOR decision synthesized from structure, liquidity and price action.
+
+    ICT, SMC and price-action calculations are analytical lenses, not independent
+    trade engines. Their evidence is fused with explicit weights and a conflict
+    penalty. The returned score is heuristic, never a calibrated probability.
+    """
+    lenses = {
+        "market_structure": smc_engine(df),
+        "liquidity_displacement": ict_engine(df),
+        "price_action_confirmation": price_action_engine(df),
+    }
+    weights = {
+        "market_structure": 0.40,
+        "liquidity_displacement": 0.35,
+        "price_action_confirmation": 0.25,
+    }
+    scores = {name: float(item["score"]) for name, item in lenses.items()}
+    raw = sum(weights[name] * scores[name] for name in weights)
+    signs = [1 if scores[name] >= 18 else -1 if scores[name] <= -18 else 0 for name in weights]
+    active = [s for s in signs if s]
+    up, down = active.count(1), active.count(-1)
+    # Contradictory strong evidence reduces conviction rather than forcing a vote.
+    conflict = min(up, down)
+    conflict_penalty = 0.22 * conflict * 100
+    agreement_bonus = 8.0 if len(active) >= 2 and (up == len(active) or down == len(active)) else 0.0
+    score = _clip((raw - np.sign(raw) * conflict_penalty + np.sign(raw) * agreement_bonus) / 100) * 100
+    # A single strong lens cannot force a trade; require two agreeing active lenses.
+    direction = "UP" if score >= 22 and up >= 2 else "DOWN" if score <= -22 and down >= 2 else "NO TRADE"
+    evidence = [
+        f"Structure lens={scores['market_structure']:+.1f}; liquidity/displacement lens={scores['liquidity_displacement']:+.1f}; price-action confirmation={scores['price_action_confirmation']:+.1f}.",
+        f"Confluence: bullish={up}, bearish={down}, neutral={signs.count(0)}; conflict penalty={conflict_penalty:.1f}; agreement bonus={agreement_bonus:.1f}.",
+        "Decision requires at least two aligned analytical lenses; contradictory evidence reduces conviction.",
+        "ICT/SMC labels are OHLCV proxies only; no institutional intent or resting liquidity is directly observed.",
+    ]
+    return {
+        "engine": "MELCHIOR_UNIFIED",
+        "direction": direction,
+        "score": round(float(score), 2),
+        "abstain": direction == "NO TRADE",
+        "is_probability": False,
+        "lens_scores": {k: round(v, 2) for k, v in scores.items()},
+        "confluence": {"bullish": up, "bearish": down, "neutral": signs.count(0)},
+        "evidence": evidence,
+    }
