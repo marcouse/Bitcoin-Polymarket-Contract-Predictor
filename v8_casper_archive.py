@@ -106,12 +106,17 @@ def append_snapshot(path: str | Path, snapshot: dict) -> dict:
         with target.open("rb") as handle:
             handle.seek(0, 2)
             position = handle.tell() - 1
+            if position >= 0:
+                handle.seek(position)
+                if handle.read(1) == b"\n":
+                    position -= 1
             while position >= 0:
                 handle.seek(position)
-                if handle.read(1) == b"\\n" and position < target.stat().st_size - 1:
+                if handle.read(1) == b"\n":
+                    position += 1
                     break
                 position -= 1
-            handle.seek(position + 1)
+            handle.seek(max(position, 0))
             last_line = handle.readline().decode("utf-8").strip()
         if last_line:
             last_record = normalize_snapshot(json.loads(last_line))
