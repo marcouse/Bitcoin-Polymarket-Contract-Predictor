@@ -65,10 +65,6 @@ class SpecialistEngineTests(unittest.TestCase):
             specialist_ensemble(items[:2])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_unified_engine_returns_one_decision_with_lens_evidence(self):
         from v8_melchior_specialists import melchior_unified_technical_engine
         result = melchior_unified_technical_engine(sample())
@@ -82,7 +78,6 @@ if __name__ == "__main__":
 
     def test_unified_engine_requires_two_lenses_for_direction(self):
         from v8_melchior_specialists import melchior_unified_technical_engine
-        # Flat candles should not manufacture a directional decision.
         x = sample(trend=0.0)
         x["open"] = x["close"]
         x["high"] = x["close"] * 1.00001
@@ -90,4 +85,10 @@ if __name__ == "__main__":
         result = melchior_unified_technical_engine(x)
         self.assertIn(result["direction"], {"UP", "DOWN", "NO TRADE"})
         if result["direction"] != "NO TRADE":
-            self.assertGreaterEqual(max(result["confluence"]["bullish"], result["confluence"]["bearish"]), 2)
+            self.assertGreaterEqual(
+                max(result["confluence"]["bullish"], result["confluence"]["bearish"]), 2
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
