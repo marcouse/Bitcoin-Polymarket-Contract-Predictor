@@ -57,7 +57,8 @@ def fetch_news(now=None, hours=48):
     if ts<=now and now-ts<=hours*3600:
      items.append({"source":source,"title":title[:500],"url":link[:2000],"published_at":ts})
   except Exception as exc: errors[source]=str(exc)[:300]
- unique={item["url"]:item for item in items}
+ unique={}
+ for item in items: unique.setdefault(item["url"],item)
  return sorted(unique.values(),key=lambda x:x["published_at"]),errors
 
 def fetch_derivatives(now=None):
