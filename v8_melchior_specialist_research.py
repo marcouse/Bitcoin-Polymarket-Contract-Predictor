@@ -13,9 +13,7 @@ import numpy as np
 import pandas as pd
 
 from v8_computers import melchior_technical
-from v8_melchior_specialists import (
-    ict_engine, price_action_engine, smc_engine, specialist_ensemble,
-)
+from v8_melchior_specialists import melchior_unified_technical_engine
 
 CANDLE_MS = 60_000
 ENGINES = ("MELCHIOR_BASELINE", "MELCHIOR_UNIFIED")
@@ -112,10 +110,7 @@ def run_research(candles_path: str, predictions_path: str, output_dir: str) -> d
             continue
         try:
             base = melchior_technical(history, now=row.boundary_utc)
-            ict = ict_engine(history)
-            smc = smc_engine(history)
-            pa = price_action_engine(history)
-            ensemble = specialist_ensemble([ict, smc, pa])
+            unified = melchior_unified_technical_engine(history)
         except (ValueError, KeyError, IndexError, FloatingPointError):
             skipped += 1
             continue
@@ -140,7 +135,7 @@ def run_research(candles_path: str, predictions_path: str, output_dir: str) -> d
     scorecards = {name: _metrics(frame[frame.engine == name]) for name in ENGINES}
     comparisons = {
         name: _paired_block_bootstrap(frame[frame.engine.isin([name, "MELCHIOR_BASELINE"])], name)
-        for name in ("ICT", "SMC", "PRICE_ACTION", "SPECIALIST_ENSEMBLE")
+        for name in ("MELCHIOR_UNIFIED",)
     }
     report = {
         "title": "V8 MELCHIOR unified technical synthesis research",
