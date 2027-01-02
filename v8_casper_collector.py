@@ -48,7 +48,7 @@ def fetch_news(now=None, hours=48):
     title=(node.findtext("title") or "").strip()
     link=(node.findtext("link") or "").strip()
     if not link:
-     link_node=node.find("link")
+     link_node=node.find("link") or node.find("{*}link")
      if link_node is not None: link=(link_node.attrib.get("href") or "").strip()
     published=(node.findtext("pubDate") or node.findtext("{*}published") or
                node.findtext("{*}updated") or node.findtext("published") or "")
