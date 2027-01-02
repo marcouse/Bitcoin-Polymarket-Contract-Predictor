@@ -18,7 +18,7 @@ from v8_melchior_specialists import (
 )
 
 CANDLE_MS = 60_000
-ENGINES = ("MELCHIOR_BASELINE", "ICT", "SMC", "PRICE_ACTION", "SPECIALIST_ENSEMBLE")
+ENGINES = ("MELCHIOR_BASELINE", "MELCHIOR_UNIFIED")
 
 
 def _metrics(rows: pd.DataFrame) -> dict:
@@ -143,8 +143,8 @@ def run_research(candles_path: str, predictions_path: str, output_dir: str) -> d
         for name in ("ICT", "SMC", "PRICE_ACTION", "SPECIALIST_ENSEMBLE")
     }
     report = {
-        "title": "V8 MELCHIOR specialist research — ICT, SMC and price action",
-        "status": "standalone research only; not integrated into MELCHIOR",
+        "title": "V8 MELCHIOR unified technical synthesis research",
+        "status": "unified technical synthesis evaluated in isolation; not promoted to production MELCHIOR",
         "data_source": "Coinbase BTC-USD 1m OHLCV; five-minute candle outcome proxy",
         "settlement_limitation": "Not official CF Benchmarks BRTI or Polymarket settlement.",
         "lookahead_control": "Exactly 300 contiguous, fully closed 1m candles strictly before each 5m boundary; all ICT/SMC/price-action calculations use only that history.",
@@ -155,7 +155,7 @@ def run_research(candles_path: str, predictions_path: str, output_dir: str) -> d
         "paired_comparison_vs_existing_melchior": comparisons,
         "promotion_rule": "No integration unless a specialist demonstrates robust out-of-sample incremental lift, useful coverage, balanced performance and stability across chronological folds.",
         "limitations": [
-            "ICT/SMC terminology is operationalized as deterministic OHLCV proxies, not verified institutional order flow.",
+            "ICT/SMC terminology is operationalized as deterministic OHLCV evidence lenses, not verified institutional order flow.",
             "No order book, true resting liquidity, news, funding or open-interest inputs.",
             "Overlapping 5m outcomes are serially dependent; bootstrap intervals are descriptive.",
             "No probability calibration, fees, spreads, slippage, fills or profitability claims.",
