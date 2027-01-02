@@ -60,11 +60,40 @@ def normalize_snapshot(snapshot: dict) -> dict:
         if key == "macro_event_risk" and not 0 <= number <= 1:
             raise ValueError("macro_event_risk must be in [0, 1].")
         optional[key] = number
+    news_items = snapshot.get("news_items", [])
+    if not isinstance(news_items, list):
+        raise ValueError("news_items must be a list.")
+    clean_news = []
+    for item in news_items:
+        if not isinstance(item, dict) or not item.get("title") or not item.get("url"):
+            continue
+        published_at = float(item.get("published_at", captured_at))
+        if not math.isfinite(published_at) or published_at > captured_at + 60:
+            continue
+        clean_news.append({
+            "source": str(item.get("source", "unknown"))[:80],
+            "title": str(item["title"])[:500],
+            "url": str(item["url"])[:2000],
+            "published_at": published_at,
+        })
+    timestamps = {}
+    for key in ("funding_observed_at", "open_interest_observed_at"):
+        value = snapshot.get(key)
+        if value is not None:
+            number = float(value)
+            if not math.isfinite(number) or number <= 0 or number > captured_at + 60:
+                raise ValueError(f"{key} must be a valid observation timestamp.")
+            timestamps[key] = number
+        else:
+            timestamps[key] = None
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "captured_at": captured_at,
         "prices": normalized_prices,
         **optional,
+        **timestamps,
+        "news_items": clean_news,
+        "news_metadata": snapshot.get("news_metadata", {}),
         "source_metadata": snapshot.get("source_metadata", {}),
     }
 
@@ -122,7 +151,17 @@ def to_casper_signals(current: dict, previous: dict | None = None,
                 returns[venue] = (float(item["price"])/float(old["price"])-1)*10_000
         if returns:
             signals["cross_exchange_returns_bps"] = returns
-    for key in ("funding_rate_bps", "open_interest_change_pct", "news_sentiment", "macro_event_risk"):
+    funding_ts = current.get("funding_observed_at")
+    if current.get("funding_rate_bps") is not None and (
+        funding_ts is None or 0 <= now-float(funding_ts) <= 3600
+    ):
+        signals["funding_rate_bps"] = current["funding_rate_bps"]
+    oi_ts = current.get("open_interest_observed_at")
+    if current.get("open_interest_change_pct") is not None and (
+        oi_ts is not None and 0 <= now-float(oi_ts) <= 900
+    ):
+        signals["open_interest_change_pct"] = current["open_interest_change_pct"]
+    for key in ("news_sentiment", "macro_event_risk"):
         if current.get(key) is not None:
             signals[key] = current[key]
     signals["data_quality"] = {
