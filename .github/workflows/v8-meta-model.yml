@@ -69,7 +69,7 @@ jobs:
       - name: Build point-in-time BTC feature dataset
         run: python walk_forward_backtest.py --days "${{ inputs.days || '90' }}" --output-dir backtest-results
       - name: Evaluate standalone ICT, SMC and price-action specialists
-        if: github.ref == 'refs/heads/experiment/v8-melchior-specialists-research'
+        if: github.ref == 'refs/heads/experiment/v8-melchior-specialists-research' || github.ref == 'refs/heads/experiment/v8-melchior-casper-activation' || github.ref == 'refs/heads/experiment/v8-melchior-casper-activation'
         run: python v8_melchior_specialist_research.py --candles backtest-results/btc_usd_1m.csv --predictions backtest-results/predictions.csv --output-dir specialist-results
       - name: Reevaluate MELCHIOR across forward horizons and setup families
         if: github.ref == 'refs/heads/experiment/v8-melchior-casper-activation'
