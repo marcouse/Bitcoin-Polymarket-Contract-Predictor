@@ -36,7 +36,7 @@ def _signal(score, threshold=18):
 
 
 def _setup_tags(fast):
-    scores=fast["scores"]; close=float(fast["close"])
+    scores=fast["scores"]
     # Recompute only from the same point-in-time window; tags are descriptive strata.
     trend=scores["Trend"]; momentum=scores["Momentum"]; reversal=scores["Reversal"]
     tags=[]
